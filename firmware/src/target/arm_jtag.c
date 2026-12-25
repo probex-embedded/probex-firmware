@@ -24,6 +24,7 @@
 #define ARM_JTAG_CTRL_WRITE 2U
 #define ARM_JTAG_CTRL_SETTINGS 0x54ffff0dU
 #define ARM_JTAG_STICKY_OVERRUN 2U
+#define ARM_JTAG_STICKY_ERROR 0x20U
 #define ARM_JTAG_STICKY_ERRORS 0xb2U
 #define ARM_JTAG_POWER_ACK 0xa0000000U
 #define ARM_JTAG_POWER_REQUEST 0x50000000U
@@ -453,15 +454,19 @@ static bool configure_ap(unsigned ap, bool increment)
     return true;
 }
 
-static bool recover_mem_wait(uint8_t *read)
+static bool recover_mem_wait(uint8_t *read, uint32_t *fault_status)
 {
     uint32_t value, status = 0U;
     /* WAIT discards the incoming request. Capture the preceding access's
      * result before touching CTRL/STAT or retrying the discarded scan. */
     if (!instruction(ARM_JTAG_IR_DPACC) || !read_completion(&value, NULL) ||
-        !word(ARM_JTAG_IR_DPACC, ARM_JTAG_CTRL_READ, &status) ||
-        (status & (ARM_JTAG_STICKY_ERRORS & ~ARM_JTAG_STICKY_OVERRUN)))
+        !word(ARM_JTAG_IR_DPACC, ARM_JTAG_CTRL_READ, &status))
         return false;
+    if (status & (ARM_JTAG_STICKY_ERRORS & ~ARM_JTAG_STICKY_OVERRUN)) {
+        if (fault_status)
+            *fault_status = status;
+        return false;
+    }
 
     if (status & ARM_JTAG_STICKY_OVERRUN) {
         /* Preserve CTRL/STAT settings and clear only the observed overrun. */
@@ -482,15 +487,21 @@ static bool recover_mem_wait(uint8_t *read)
     return true;
 }
 
-static bool drain(uint8_t *read)
+static bool drain(uint8_t *read, uint32_t *fault_status)
 {
     uint64_t tail;
+    uint32_t status = 0U;
     if (!instruction(ARM_JTAG_IR_DPACC) || !dr_frame(ARM_JTAG_RDBUFF, 0U, read != NULL, &tail))
         return false;
     if (response_ack(tail) == ARM_JTAG_ACK_WAIT)
-        return recover_mem_wait(read);
-    if (!response_ok(response_ack(tail)) || check_status() != ARM_JTAG_REPLY_OK)
+        return recover_mem_wait(read, fault_status);
+    if (!response_ok(response_ack(tail)) ||
+        !word(ARM_JTAG_IR_DPACC, ARM_JTAG_CTRL_READ, &status))
         return false;
+    if (status & ARM_JTAG_STICKY_ERRORS) {
+        *fault_status = status;
+        return false;
+    }
     if (read)
         probex_store_le32(read, response_word(tail));
     return true;
@@ -498,11 +509,28 @@ static bool drain(uint8_t *read)
 
 static probex_status_t memory_fault(void)
 {
-    /* A WAIT with overrun detection suppresses later APACC requests.
-     * Require reattachment so no unconfirmed write can be replayed. */
     s_ap = UINT32_MAX;
     debug_transport_release();
     return probex_usb_protocol_reset_pending() ? PROBER_STATUS_CANCELLED : PROBER_STATUS_IO_FAULT;
+}
+
+static probex_status_t recover_memory_fault(uint32_t status)
+{
+    if ((status & ARM_JTAG_STICKY_ERROR) && arm_jtag_active() && !probex_usb_protocol_reset_pending()) {
+        /* The AP completion has been retired. Clear the observed W1C bits
+         * and verify the DP before allowing another AP request. */
+        uint32_t clear = status & (ARM_JTAG_CTRL_SETTINGS | ARM_JTAG_STICKY_ERRORS);
+        uint32_t verified = 0U;
+        if (word(ARM_JTAG_IR_DPACC, ARM_JTAG_CTRL_WRITE, &clear) &&
+            word(ARM_JTAG_IR_DPACC, ARM_JTAG_CTRL_READ, &verified) &&
+            (verified & (ARM_JTAG_POWER_ACK | ARM_JTAG_STICKY_ERRORS)) == ARM_JTAG_POWER_ACK &&
+            arm_jtag_active() && !probex_usb_protocol_reset_pending()) {
+            /* The failed burst can leave TAR and SELECT unsuitable for reuse. */
+            s_ap = UINT32_MAX;
+            return PROBER_STATUS_IO_FAULT;
+        }
+    }
+    return memory_fault();
 }
 
 static bool drain_read_with_status(uint8_t data[4])
@@ -576,13 +604,13 @@ probex_status_t arm_jtag_core_end(uint8_t ap)
 
 /* Each APACC scan returns the result of its predecessor. WAIT discards
  * only the incoming request. Never repeat an accepted write. */
-static bool ap_scan(unsigned opcode, uint32_t payload, uint8_t *previous)
+static bool ap_scan(unsigned opcode, uint32_t payload, uint8_t *previous, uint32_t *fault_status)
 {
     uint64_t rx;
     if (!dr_frame(opcode, payload, previous != NULL, &rx))
         return false;
     if (response_ack(rx) == ARM_JTAG_ACK_WAIT) {
-        if (!recover_mem_wait(previous) || !instruction(ARM_JTAG_IR_APACC) ||
+        if (!recover_mem_wait(previous, fault_status) || !instruction(ARM_JTAG_IR_APACC) ||
             !dr_frame(opcode, payload, false, &rx))
             return false;
         previous = NULL;
@@ -607,7 +635,7 @@ probex_status_t arm_jtag_core_read(unsigned offset, uint32_t *value, const uint8
     /* BD1 write = 010, BD0/BD2 read = 001/101 in JTAG-DP request order. */
     if (!instruction(ARM_JTAG_IR_APACC) ||
         (selector && (!dr_frame(2U, *selector, false, &response) || !response_ok(response_ack(response)))) ||
-        !ap_scan(1U | (offset >> 1U), 0U, NULL) ||
+        !ap_scan(1U | (offset >> 1U), 0U, NULL, NULL) ||
         !drain_read_with_status(data))
         return memory_fault();
     *value = probex_load_le32(data);
@@ -650,7 +678,7 @@ probex_status_t arm_jtag_sample_end(uint8_t ap)
     return configure_ap(ap, true) ? PROBER_STATUS_OK : memory_fault();
 }
 
-static bool mem_burst(unsigned words, const uint8_t *write, uint8_t *read)
+static bool mem_burst(unsigned words, const uint8_t *write, uint8_t *read, uint32_t *fault_status)
 {
     unsigned offset = 0U;
     unsigned stalled = 0U;
@@ -665,7 +693,7 @@ static bool mem_burst(unsigned words, const uint8_t *write, uint8_t *read)
 
         stalled = accepted ? 0U : stalled + 1U;
         if (ack != ARM_JTAG_ACK_WAIT || stalled >= 8U ||
-            !recover_mem_wait(read && accepted ? read + 4U * (offset - 1U) : NULL) ||
+            !recover_mem_wait(read && accepted ? read + 4U * (offset - 1U) : NULL, fault_status) ||
             !instruction(ARM_JTAG_IR_APACC))
             return false;
     }
@@ -682,8 +710,8 @@ probex_status_t arm_jtag_mem_scan(uint32_t address, bool read, uint32_t *value)
     if (!arm_jtag_active() || probex_usb_protocol_reset_pending())
         return PROBER_STATUS_CANCELLED;
     if (!instruction(ARM_JTAG_IR_APACC) ||
-        !ap_scan(ARM_JTAG_TAR_W, address, NULL) ||
-        !ap_scan(read ? ARM_JTAG_DRW_R : ARM_JTAG_DRW_W, read ? 0U : *value, NULL) ||
+        !ap_scan(ARM_JTAG_TAR_W, address, NULL, NULL) ||
+        !ap_scan(read ? ARM_JTAG_DRW_R : ARM_JTAG_DRW_W, read ? 0U : *value, NULL, NULL) ||
         !drain_read_with_status(data))
         return PROBER_STATUS_IO_FAULT;
     *value = read ? probex_load_le32(data) : 0U;
@@ -694,11 +722,17 @@ probex_status_t arm_jtag_mem_scan(uint32_t address, bool read, uint32_t *value)
 /* TAR was set to zero without accessing memory. Reading it clears the
  * stale AP read payload on TDO before driving the address and write data
  * on TDI. The first DRW checks the new TAR write's ACK. */
-static bool select_split_window(uint32_t address)
+static bool select_split_window(uint32_t address, uint32_t *fault_status)
 {
     uint8_t echo[4];
-    return ap_scan(ARM_JTAG_TAR_R, 0U, NULL) && ap_scan(ARM_JTAG_TAR_W, address, echo) &&
-           probex_load_le32(echo) == 0U;
+    if (!ap_scan(ARM_JTAG_TAR_R, 0U, NULL, fault_status) ||
+        !ap_scan(ARM_JTAG_TAR_W, address, echo, fault_status))
+        return false;
+    if (probex_load_le32(echo) == 0U)
+        return true;
+    /* STICKYERR can suppress the AP scans and leave a stale echo. */
+    (void)drain(NULL, fault_status);
+    return false;
 }
 
 probex_status_t arm_jtag_memory(uint8_t ap, uint32_t address, unsigned words,
@@ -709,6 +743,7 @@ probex_status_t arm_jtag_memory(uint8_t ap, uint32_t address, unsigned words,
         return status;
     if (s_protocol_v1)
         return PROBER_STATUS_UNAVAILABLE;
+    uint32_t fault_status = 0U;
     if (write)
         read = NULL;
     if (s_ap != ap && !configure_ap(ap, true))
@@ -721,27 +756,31 @@ probex_status_t arm_jtag_memory(uint8_t ap, uint32_t address, unsigned words,
 #ifdef PROBEX_ARM_MEM_PIPELINE
     /* The first DRW consumes the pending TAR acknowledgement. */
     if (batch && !split) {
-        if (!instruction(ARM_JTAG_IR_APACC) || !ap_scan(ARM_JTAG_TAR_W, tar, NULL))
+        if (!instruction(ARM_JTAG_IR_APACC) || !ap_scan(ARM_JTAG_TAR_W, tar, NULL, &fault_status))
             goto fault;
     } else
 #endif
     if (!word(ARM_JTAG_IR_APACC, ARM_JTAG_TAR_W, &tar) || !instruction(ARM_JTAG_IR_APACC) ||
-        (split && !select_split_window(address)))
+        (split && !select_split_window(address, &fault_status)))
         goto fault;
     for (unsigned offset = 0; offset < words;) {
         unsigned count = MIN(words - offset, ARM_JTAG_WINDOW_WORDS - ((address >> 2U) & 255U));
         uint64_t rx;
         if (batch) {
             if (!mem_burst(count, write ? write + 4U * offset : NULL,
-                                  read ? read + 4U * offset : NULL))
+                                  read ? read + 4U * offset : NULL, &fault_status))
                 goto fault;
         } else {
             for (unsigned i = 0; i < count; ++i) {
                 const unsigned at = offset + i;
                 if (!dr_frame(write ? ARM_JTAG_DRW_W : ARM_JTAG_DRW_R,
-                              write ? probex_load_le32(write + 4U * at) : 0U, read && i, &rx) ||
-                    !response_ok(response_ack(rx)))
+                              write ? probex_load_le32(write + 4U * at) : 0U, read && i, &rx))
                     goto fault;
+                if (!response_ok(response_ack(rx))) {
+                    if (response_ack(rx) == ARM_JTAG_ACK_WAIT)
+                        (void)recover_mem_wait(NULL, &fault_status);
+                    goto fault;
+                }
                 if (read && i)
                     probex_store_le32(read + 4U * (at - 1U), response_word(rx));
             }
@@ -751,16 +790,16 @@ probex_status_t arm_jtag_memory(uint8_t ap, uint32_t address, unsigned words,
         uint8_t cursor[4];
         uint8_t *last = read ? read + 4U * (offset - 1U) : NULL;
         if (split && write) {
-            if (!ap_scan(ARM_JTAG_TAR_R, 0U, NULL))
+            if (!ap_scan(ARM_JTAG_TAR_R, 0U, NULL, &fault_status))
                 goto fault;
             last = cursor;
         }
         /* Capture the final DRW or TAR with TDI data held low on links
          * that cannot reliably shift two changing payloads together. */
         if (offset < words) {
-            if (!ap_scan(ARM_JTAG_TAR_W, split ? 0U : address, last))
+            if (!ap_scan(ARM_JTAG_TAR_W, split ? 0U : address, last, &fault_status))
                 goto fault;
-        } else if (!drain(last)) {
+        } else if (!drain(last, &fault_status)) {
             goto fault;
         }
         /* MEM-AP increment can wrap at 1 KiB or a larger boundary.
@@ -768,16 +807,19 @@ probex_status_t arm_jtag_memory(uint8_t ap, uint32_t address, unsigned words,
         if (split && write) {
             const uint32_t mask = ARM_JTAG_WINDOW_WORDS * 4U - 1U;
             const uint32_t actual = probex_load_le32(cursor);
-            if ((address & mask) ? actual != address : (actual & mask) != 0U)
+            if ((address & mask) ? actual != address : (actual & mask) != 0U) {
+                if (offset < words)
+                    (void)drain(NULL, &fault_status);
                 goto fault;
+            }
         }
-        if (offset < words && split && !select_split_window(address))
+        if (offset < words && split && !select_split_window(address, &fault_status))
             goto fault;
     }
     return PROBER_STATUS_OK;
 
 fault:
-    return memory_fault();
+    return recover_memory_fault(fault_status);
 }
 #else
 typedef int probex_tu_disabled_t;

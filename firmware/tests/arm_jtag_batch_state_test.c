@@ -12,6 +12,9 @@
 
 static bool s_configured;
 static bool s_force_bad_reply;
+static bool s_reset_pending, s_ignore_ctrl_clear;
+static unsigned s_fault_word;
+static bool s_fault_wait;
 static unsigned s_wire_calls;
 static unsigned s_reset_requests;
 static unsigned s_standard_selects;
@@ -53,7 +56,7 @@ probex_status_t arm_dap_prepare_legacy_tar_high(bool jtag, uint8_t ap)
     return PROBER_STATUS_OK;
 }
 
-bool probex_usb_protocol_reset_pending(void) { return false; }
+bool probex_usb_protocol_reset_pending(void) { return s_reset_pending; }
 bool probex_board_arm_jtag_rate_supported(uint32_t hz) { return hz == 1000000U; }
 bool debug_transport_drive_allowed(uint32_t generation) { return s_configured && generation == 1U; }
 
@@ -107,7 +110,8 @@ static uint64_t simulate_dr(uint64_t request, bool capture)
         if (operation == 2U) {
             ++s_ctrl_writes;
             s_last_ctrl_write = (uint32_t)(request >> 3U);
-            s_ctrl &= ~(s_last_ctrl_write & 0xb2U);
+            if (!s_ignore_ctrl_clear)
+                s_ctrl &= ~(s_last_ctrl_write & 0xb2U);
         }
     } else if (s_ir == 0x0bU) {
         if (s_wait_op && operation == s_wait_op && (s_banked || s_batches)) {
@@ -208,6 +212,14 @@ unsigned probex_wire_arm_jtag_mem_batch(bool bypass, unsigned words, const uint8
         }
         s_expected += 4U;
         ++s_words;
+        if (s_words == s_fault_word) {
+            s_ctrl |= s_fault_wait ? 0x22U : 0x20U;
+            if (s_fault_wait) {
+                assert(i + 1U < words);
+                *ack = 1U;
+                return i + 1U;
+            }
+        }
         if (!s_drop_write || i + 1U < words)
             s_tar = (s_tar & ~s_wrap_mask) | ((s_tar + 4U) & s_wrap_mask);
     }
@@ -256,6 +268,68 @@ static void test_windows(void)
         uint32_t id;
         assert(arm_jtag_attach(s_hz, 0U, true, &id) == PROBER_STATUS_OK);
     }
+}
+
+static void test_memory_fault_recovery(void)
+{
+    const uint32_t invalid = 0x2001003cU;
+    const uint32_t valid = 0x20000020U;
+    uint8_t data[12];
+    uint32_t value;
+    s_ctrl = 0xf0000005U; /* Preserve power requests, TRNMODE and ORUNDETECT. */
+    s_hz = 10000000U;
+    s_wrap_mask = 1023U;
+
+    for (unsigned write = 0U; write < 2U; ++write) {
+        for (unsigned wait = 0U; wait < 2U; ++wait) {
+            const unsigned words = write || wait ? 3U : 1U;
+            s_expected = invalid;
+            s_words = s_batches = 0U;
+            s_fault_word = wait ? 2U : words;
+            s_fault_wait = wait != 0U;
+            for (unsigned i = 0U; i < words; ++i)
+                probex_store_le32(data + 4U * i, invalid + 4U * i);
+            assert(arm_jtag_memory(2U, invalid, words, write ? data : NULL, write ? NULL : data)
+                   == PROBER_STATUS_IO_FAULT);
+            assert(arm_jtag_active() && s_batches == 1U && s_words == s_fault_word);
+            assert(s_ctrl == 0xf0000005U && s_last_ctrl_write == (0x50000025U | (wait ? 2U : 0U)));
+
+            s_fault_word = 0U;
+            s_expected = valid;
+            assert(arm_jtag_memory(2U, valid, 1U, NULL, data) == PROBER_STATUS_OK);
+            assert(probex_load_le32(data) == valid);
+            assert(arm_jtag_core_begin(2U, 0xe000edf0U) == PROBER_STATUS_OK);
+            assert(arm_jtag_core_read(0U, &value, NULL) == PROBER_STATUS_OK && value == 0x12340000U);
+            assert(arm_jtag_core_end(2U) == PROBER_STATUS_OK);
+        }
+    }
+
+    s_expected = invalid;
+    s_words = 0U;
+    s_fault_word = 1U;
+    s_fault_wait = false;
+    s_ignore_ctrl_clear = true;
+    assert(arm_jtag_memory(2U, invalid, 1U, NULL, data) == PROBER_STATUS_IO_FAULT);
+    assert(!arm_jtag_active() && (s_ctrl & 0x20U));
+    assert(arm_jtag_memory(2U, valid, 1U, NULL, data) == PROBER_STATUS_NOT_CONFIGURED);
+    s_ignore_ctrl_clear = false;
+    s_fault_word = 0U;
+    s_ctrl = 0xa0000000U;
+    s_hz = 1000000U;
+    assert(arm_jtag_attach(s_hz, 0U, true, &value) == PROBER_STATUS_OK);
+
+    s_force_bad_reply = true;
+    const unsigned ctrl_writes = s_ctrl_writes;
+    assert(arm_jtag_memory(2U, valid, 1U, NULL, data) == PROBER_STATUS_IO_FAULT);
+    assert(!arm_jtag_active() && s_ctrl_writes == ctrl_writes);
+    s_force_bad_reply = false;
+    assert(arm_jtag_attach(s_hz, 0U, true, &value) == PROBER_STATUS_OK);
+
+    s_reset_pending = true;
+    assert(arm_jtag_memory(2U, valid, 1U, NULL, data) == PROBER_STATUS_CANCELLED);
+    assert(!arm_jtag_active() && s_ctrl_writes == ctrl_writes);
+    s_reset_pending = false;
+    assert(arm_jtag_attach(s_hz, 0U, true, &value) == PROBER_STATUS_OK);
 }
 
 int main(void)
@@ -350,6 +424,7 @@ int main(void)
     assert(!s_configured && s_selector_writes == 3U && (s_ctrl & 0x22U) == 0x22U);
     assert(arm_jtag_attach(s_hz, 0U, false, &value) == PROBER_STATUS_OK);
     test_windows();
+    test_memory_fault_recovery();
 
     const uint8_t invalid[] = {32U, 4U, 29U};
     const unsigned before_invalid = s_wire_calls;
