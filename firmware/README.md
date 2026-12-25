@@ -142,7 +142,7 @@ Legacy Lite TinyUF2 accepts the app directly. For stock Pro or the earlier dedic
 
 **Hardware UF2 entry** — With the updated unified loader, bridge J101.1 (PA10) to J101.2 (3.3 V) at power-on or reset on either model. Remove the jumper when HPMBOOT appears so the next reset starts the application. Updating only the application leaves the old loader unchanged.
 
-**USB update** — In ProbeX Desktop, select the akaLink board by serial number and choose **Enter UF2 Bootloader**. Check that `HPMBOOT/INFO_UF2.TXT` identifies `akalink` (legacy `akalink_lite`), then copy `build/akalink-lite-uf2/output/probex.uf2` to that volume. Wait for automatic reboot. PA09 is TDO, so the EVK button procedure does not apply.
+**USB update** — Lite uses the serial prefix `PXLITE-` and Pro uses `PXPRO-`. After upgrading Pro, reselect it using the same eight trailing digits. In ProbeX Desktop, select the akaLink board by serial number and choose **Enter UF2 Bootloader**. Check that `HPMBOOT/INFO_UF2.TXT` identifies `akalink` (legacy `akalink_lite`), then copy `build/akalink-lite-uf2/output/probex.uf2` to that volume. Wait for automatic reboot. PA09 is TDO, so the EVK button procedure does not apply.
 
 **First installation** — Use `boot/AkaLinkBootloader.bin` from the release ZIP or build the loader separately.
 ```sh

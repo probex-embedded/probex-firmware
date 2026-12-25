@@ -16,6 +16,7 @@ static inline void akalink_apply_model(akalink_model_t model, probex_board_info_
 {
     const bool pro = model == AKALINK_PRO;
     info->usb_product = pro ? "ProbeX Pro" : "ProbeX Lite";
+    info->usb_serial_prefix = pro ? "PXPRO-" : "PXLITE-";
     info->profile_id = model;
     info->log_uart_supported = pro;
     info->jtag_trst_supported = pro;

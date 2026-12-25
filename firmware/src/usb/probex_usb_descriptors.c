@@ -117,8 +117,9 @@ static const uint8_t s_device_qualifier_descriptor[] = {
 };
 
 #define UID_MAX_WORDS 4U
+#define SERIAL_HEX_DIGITS 8U
 static const char s_serial_prefix[] = PROBER_USB_SERIAL_PREFIX;
-USB_NOCACHE_RAM_SECTION USB_MEM_ALIGNX static char s_serial[sizeof(s_serial_prefix) + 8U];
+USB_NOCACHE_RAM_SECTION USB_MEM_ALIGNX static char s_serial[sizeof(s_serial_prefix) + SERIAL_HEX_DIGITS];
 
 static uint32_t serial_crc32(const uint32_t *words, size_t count)
 {
@@ -140,12 +141,21 @@ static bool format_serial_identity(void)
     static const char hex[] = "0123456789ABCDEF";
     uint32_t words[UID_MAX_WORDS];
     const size_t count = probex_pal_read_uid_words(words, UID_MAX_WORDS);
-    char *out = s_serial + sizeof(s_serial_prefix) - 1U;
+    const char *prefix = probex_board_info()->usb_serial_prefix;
+    if (!prefix)
+        prefix = s_serial_prefix;
+    char *out = s_serial;
+    while (*prefix) {
+        if (out == s_serial + sizeof(s_serial) - SERIAL_HEX_DIGITS - 1U)
+            return false;
+        *out++ = *prefix++;
+    }
+    *out = '\0';
     if ((count == 0U) || (count > UID_MAX_WORDS)) {
         return false;
     }
     uint32_t checksum = serial_crc32(words, count);
-    for (unsigned nibble = 0U; nibble < 8U; ++nibble) {
+    for (unsigned nibble = 0U; nibble < SERIAL_HEX_DIGITS; ++nibble) {
         *out++ = hex[checksum >> 28U];
         checksum <<= 4U;
     }
@@ -156,7 +166,6 @@ static bool format_serial_identity(void)
 void probex_usb_init_identity(void)
 {
     probex_memcpy(s_device_descriptor, s_device_descriptor_template, sizeof(s_device_descriptor_template));
-    probex_memcpy(s_serial, s_serial_prefix, sizeof(s_serial_prefix));
     const bool valid = format_serial_identity();
     s_device_descriptor[offsetof(struct usb_device_descriptor, iSerialNumber)] =
         valid ? USB_STRING_SERIAL_INDEX : 0U;

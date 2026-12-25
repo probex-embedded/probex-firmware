@@ -142,7 +142,7 @@ akaLink Lite 将低速 JTAG、cJTAG 和 SWD 扫描循环常驻 ILM。Auto 每次
 
 **硬件进入 UF2**　安装新版统一引导后，Lite 和 Pro A.0 均可在上电或复位时短接 J101.1（PA10）和 J101.2（3.3 V）。出现 HPMBOOT 后移除短接，以便升级后自动进入应用。仅更新应用不会改变旧引导的行为。
 
-**USB 更新**　在 ProbeX Desktop 中按序列号选择 akaLink 板卡，点击“进入 UF2 Bootloader”。确认 `HPMBOOT/INFO_UF2.TXT` 中的板型为 `akalink`（旧版为 `akalink_lite`），将 `build/akalink-lite-uf2/output/probex.uf2` 复制到该盘，等待自动重启。PA09 接 TDO，不能使用 EVK 的按键方法。
+**USB 更新**　Lite 序列号前缀为 PXLITE-，Pro 为 PXPRO-。旧版 Pro 升级后可按不变的末八位重新选择探针。在 ProbeX Desktop 中按序列号选择 akaLink 板卡，点击“进入 UF2 Bootloader”。确认 `HPMBOOT/INFO_UF2.TXT` 中的板型为 `akalink`（旧版为 `akalink_lite`），将 `build/akalink-lite-uf2/output/probex.uf2` 复制到该盘，等待自动重启。PA09 接 TDO，不能使用 EVK 的按键方法。
 
 **首次安装**　可使用发布包中的 `boot/AkaLinkBootloader.bin`，也可单独构建。
 ```sh
