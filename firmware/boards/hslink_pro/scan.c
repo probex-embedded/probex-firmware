@@ -192,6 +192,9 @@ static inline ATTR_ALWAYS_INLINE void set_swdio(uint32_t high)
 }
 
 /* At slow clocks sample SWDIO at the end of the low phase, before rising. */
+#if defined(PROBEX_AKALINK_LITE) && defined(__OPTIMIZE_SIZE__)
+__attribute__((noinline)) /* Keep the callback visible to the ILM placement check. */
+#endif
 static PROBER_DEBUG_RAMFUNC uint32_t swd_scheduled(unsigned count, uint32_t tx, bool drive, uint32_t half)
 {
     uint32_t result = 0U;

@@ -15,9 +15,9 @@ Download the two files above and run `sha256sum -c ProbeX-Pico2-RP2350.uf2.sha25
 
 ### HPM53xx
 
-下载 **`@BUNDLE@.zip`** 和同名 `.sha256` 校验文件。核对 SHA-256 后解压 ZIP。日常升级通常只需下表中的一个 UF2 文件。请按探针本身的型号选文件，HSLink Pro 和 akaLink Lite 都可能显示为 **ProbeX Lite**。
+下载 **`@BUNDLE@.zip`** 和同名 `.sha256` 校验文件。核对 SHA-256 后解压 ZIP。日常升级通常只需下表中的一个 UF2 文件。请按探针本身的型号选文件，HSLink Pro 和 akaLink Lite 显示为 **ProbeX Lite**，新版应用在 akaLink Pro A.0 上显示为 **ProbeX Pro**。
 
-Download the image ZIP and its matching SHA-256 file from **Assets**. Verify the ZIP before extracting it. Choose by **probe model**, not the target MCU or USB product name. HSLink Pro and akaLink Lite share the ProbeX Lite name.
+Download the image ZIP and its matching SHA-256 file from **Assets**. Verify the ZIP before extracting it. Choose by **probe model**, not the target MCU or USB product name. HSLink Pro and akaLink Lite appear as **ProbeX Lite**. The updated app identifies akaLink Pro A.0 as **ProbeX Pro**.
 
 ### 1. 日常升级 · UF2 update
 
@@ -25,13 +25,16 @@ Download the image ZIP and its matching SHA-256 file from **Assets**. Verify the
 |---|---|---|
 | HSLink Pro v1.0 / v1.2.1 / v1.3.1 | `images/hslink_pro.uf2` | 按住 BOOT 键上电，保留原厂 CherryUF2。Hold BOOT at power-on. **UF2 only.** |
 | ProbeX OB（HPM5100EVK RevB 板载） | `images/probex_ob.uf2` | 按住探针 OTA 键（PA10）上电或复位。Hold the probe’s OTA button at power-on or reset. |
-| akaLink Lite | `images/akalink_lite.uf2` | 在 ProbeX Desktop 选择「进入 UF2 Bootloader」。Use **Enter UF2 Bootloader**. PA09 is TDO, not a boot button. |
+| akaLink Lite / Pro A.0 | `images/AkaLink.uf2` | 新版引导支持上电或复位时拉高 PA10（J101.1 接 J101.2），也可软件进入。With the updated loader, hold PA10 high at reset or use **Enter UF2 Bootloader**. Release PA10 once HPMBOOT appears. |
 | HPM5300EVK | `images/hpm5300evk-uf2.uf2` | 复位时拉低 PA09。Hold PA09 low during reset. |
 | HPM5301EVK Lite | `images/hpm5301evklite-uf2.uf2` | 复位时拉低 PA09。Hold PA09 low during reset. |
 
 1. 确认已装对应的 UF2 引导程序。支持软件进入的设备也可使用 `enter_bootloader`，目标选 `uf2`。A matching UF2 loader is required. Supported devices can also enter it through software.
 2. 等待 `HPMBOOT` 盘出现，核对 `INFO_UF2.TXT` 中的板型，再复制表中匹配的 `.uf2`。Check the board ID on the UF2 drive, then copy only the matching application.
 3. 等待写入完成和自动重启，确认 ProbeX 重新连接。Wait for the probe to reboot and reconnect.
+
+akaLink 两款共用同一份应用和引导。旧 Lite TinyUF2 可直接更新应用。原厂 Pro 请先备份整片并确认能恢复，再更换引导。引导不操作 J103.19，仅应用识别到 Pro 后开启 5 V，连接自供电目标时请隔离该脚。
+Both akaLink models share one loader and application. Legacy Lite TinyUF2 accepts the new app. Before replacing the stock Pro loader, back up the entire flash and verify recovery access. Isolate J103.19 on self-powered targets. Only the Pro application enables 5 V. The loader leaves PB13 untouched.
 
 ### 2. 首次安装或恢复 · TinyUF2 installation or recovery
 
@@ -40,7 +43,7 @@ Download the image ZIP and its matching SHA-256 file from **Assets**. Verify the
 | 探针型号 / Probe | 引导程序 / Bootloader |
 |---|---|
 | ProbeX OB | `boot/probex_ob_bootloader.bin` |
-| akaLink Lite | `boot/akalink_lite_bootloader.bin` |
+| akaLink Lite / Pro A.0 | `boot/AkaLinkBootloader.bin` |
 | HPM5300EVK | `boot/hpm5300evk_bootloader.bin` |
 | HPM5301EVK Lite | `boot/hpm5301evklite_bootloader.bin` |
 

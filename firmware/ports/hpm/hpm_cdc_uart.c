@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #include "cdc_uart_bridge.h"
+#include "uart_rx_span.h"
 
 #include <string.h>
 
@@ -172,7 +173,7 @@ static uint32_t dma_address(const void *ptr)
     return core_local_mem_to_sys_address(BOARD_RUNNING_CORE, (uint32_t)ptr);
 }
 
-static bool line_coding_is_valid(const struct cdc_line_coding *line_coding)
+bool cdc_line_coding_valid(const struct cdc_line_coding *line_coding)
 {
     if ((line_coding == NULL) || (line_coding->dwDTERate == 0U) || (line_coding->bDataBits < 5U) || (line_coding->bDataBits > 8U) ||
         (line_coding->bParityType > 4U) || (line_coding->bCharFormat > 2U)) {
@@ -186,7 +187,7 @@ static bool line_coding_is_valid(const struct cdc_line_coding *line_coding)
     return true;
 }
 
-static bool line_coding_equal(const struct cdc_line_coding *a, const struct cdc_line_coding *b)
+bool cdc_line_coding_equal(const struct cdc_line_coding *a, const struct cdc_line_coding *b)
 {
     return a->dwDTERate == b->dwDTERate && a->bDataBits == b->bDataBits &&
            a->bParityType == b->bParityType && a->bCharFormat == b->bCharFormat;
@@ -243,13 +244,11 @@ static PROBER_DEBUG_RAMFUNC void uart_rx_dma_rearm(void)
     if (s_uart_rx_dma_length != 0U || s_uart_rx_dma_fault)
         return;
     const uint32_t produced = s_uart_rx_dma_completed_bytes;
-    const uint32_t free_bytes = CDC_UART_RX_DMA_BUFFER_SIZE - (produced - s_uart_rx_consumed_bytes);
-    if (free_bytes == 0U)
+    const uint32_t length = uart_rx_span(CDC_UART_RX_DMA_BUFFER_SIZE, produced, s_uart_rx_consumed_bytes);
+    if (!length)
         return;
 
     const uint32_t offset = produced & (CDC_UART_RX_DMA_BUFFER_SIZE - 1U);
-    const uint32_t to_wrap = CDC_UART_RX_DMA_BUFFER_SIZE - offset;
-    const uint32_t length = free_bytes < to_wrap ? free_bytes : to_wrap;
     DMAV2_Type *const dma = TARGET_UART_DMA;
     const uint32_t channel = TARGET_UART_RX_DMA_CHANNEL;
     dma->CHCTRL[channel].DSTADDR = dma_address(s_uart_rx_dma_buffer + offset);
@@ -1078,14 +1077,14 @@ bool cdc_uart_bridge_usb_out(const uint8_t *data, size_t length)
 
 void cdc_uart_bridge_set_line_coding(const struct cdc_line_coding *line_coding)
 {
-    if (!line_coding_is_valid(line_coding)) {
+    if (!cdc_line_coding_valid(line_coding)) {
         ++s_stats.line_coding_errors;
         return;
     }
 
     const bool pending = s_line_coding_applied_sequence != s_line_coding_request_sequence;
     const struct cdc_line_coding *const current = pending ? &s_requested_line_coding : &s_active_line_coding;
-    if (line_coding_equal(current, line_coding))
+    if (cdc_line_coding_equal(current, line_coding))
         return;
     s_requested_line_coding = *line_coding;
     s_reported_line_coding = *line_coding;

@@ -32,6 +32,18 @@ PROBER_LAYOUT_ASSERT_ALIGN(cdc_uart_bridge_stats_t, 4U);
 PROBER_LAYOUT_ASSERT_OFFSET(cdc_uart_bridge_stats_t, usb_to_uart_bytes, 0U);
 PROBER_LAYOUT_ASSERT_NO_TAIL_PADDING(cdc_uart_bridge_stats_t, line_coding_errors);
 
+bool cdc_line_coding_valid(const struct cdc_line_coding *line_coding);
+bool cdc_line_coding_equal(const struct cdc_line_coding *a, const struct cdc_line_coding *b);
+
+#ifdef PROBEX_CDC_LOG_RX
+void log_uart_register(uint8_t busid);
+void log_uart_set_coding(const struct cdc_line_coding *coding);
+void log_uart_get_coding(struct cdc_line_coding *coding);
+void log_uart_set_dtr(bool enabled);
+void log_uart_reset_transfers(void);
+void log_uart_poll(bool valid_voltage);
+#endif
+
 void cdc_uart_bridge_init(void);
 /** Process pending UART DMA and USB CDC work in the foreground.
  * @param[in] sample_poll Optional callback to service a due sample between

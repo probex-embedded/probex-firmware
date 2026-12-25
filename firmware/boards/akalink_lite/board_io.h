@@ -60,7 +60,7 @@ static inline __attribute__((always_inline)) void akalink_pa28_drive(bool drive,
     }
 }
 
-void akalink_io_init(void);
+void akalink_io_init(probex_board_info_t *info);
 bool akalink_io_poll(bool cdc_open);
 bool akalink_io_voltage_matched(void);
 bool akalink_io_get_voltage_status(probex_board_voltage_status_t *out);

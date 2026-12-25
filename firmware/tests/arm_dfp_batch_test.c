@@ -30,7 +30,7 @@ static uint8_t s_dap_ack;
 static bool s_dap_ok;
 static uint8_t s_jtag_cycles[16];
 static size_t s_jtag_bits;
-static bool s_reset_available;
+static bool s_reset_available, s_trst_available;
 static bool s_reset_asserted;
 static unsigned s_reset_writes;
 static uint8_t s_pin_level;
@@ -87,7 +87,7 @@ static void reset_wire(void)
     s_swd_phases = NULL;
     s_swd_phase = 0U;
     s_swd_phases_count = 0U;
-    s_reset_available = false;
+    s_reset_available = s_trst_available = false;
     s_reset_asserted = false;
     s_reset_writes = 0U;
     s_pin_level = 0U;
@@ -117,6 +117,7 @@ const probex_board_info_t *probex_board_info(void)
 {
     static probex_board_info_t board = {.swd_max_clock_hz = 1000000U, .arm_jtag_max_clock_hz = 1000000U};
     board.arm_core_banked_reads = true;
+    board.jtag_trst_supported = s_trst_available;
     board.target_reset_supported = s_reset_available;
     board.arm_mem_burst_all_rates = board.swd_burst_irq_safe = s_full_window;
     return &board;
@@ -136,7 +137,7 @@ bool probex_board_target_reset(uint8_t operation, bool *asserted)
 bool probex_board_swj_pins(bool jtag, uint8_t output, uint8_t select, uint8_t *sample)
 {
     assert(s_bus_open || (jtag && s_jtag_attached));
-    assert((select & (jtag ? 0xf8U : 0xfcU)) == 0U);
+    assert((select & (jtag ? (s_trst_available ? 0xb8U : 0xf8U) : 0xfcU)) == 0U);
     ++s_pin_calls;
     select &= (uint8_t)~s_pin_held_mask;
     s_pin_level = (s_pin_level & ~select) | (output & select);
@@ -747,6 +748,23 @@ static void check_swj_pins(void)
     pins[2] = 0x80U;
     assert(run_pins(pins, sizeof(pins)) == PROBER_STATUS_OK);
     assert(s_reset_asserted && s_reset_writes == 1U && !s_jtag_attached && s_stops == 1U);
+
+    reset_wire();
+    s_jtag_attached = true;
+    s_reset_available = true;
+    pins[2] = 0x40U;
+    check_rejected(run_pins(pins, sizeof(pins)), PROBER_STATUS_UNAVAILABLE);
+    s_trst_available = true;
+    assert(run_pins(NULL, 0U) == PROBER_STATUS_OK);
+    assert(probex_load_le32(s_reply.body) == 0xcfc78383U);
+    s_pin_level = 0x40U;
+    assert(run_pins(pins, sizeof(pins)) == PROBER_STATUS_OK);
+    assert(!s_jtag_attached && s_bus_open && s_reply.body[0] == 0x80U);
+    pins[1] = 0x40U;
+    assert(run_pins(pins, sizeof(pins)) == PROBER_STATUS_OK);
+    assert(s_reply.body[0] == 0xc0U && !s_reset_writes && s_starts == 1U);
+    tunnel_arm_release_swj_pins();
+    assert(!s_bus_open);
 
     reset_wire();
     s_jtag_attached = true;

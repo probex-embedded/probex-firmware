@@ -91,6 +91,7 @@ For USB timing diagnostics, build with `-DPROBEX_USB_STOP_TRACE=ON` (off by defa
 | **HPM5300EVK** | All 6 | Fixed 3.3 V EVK rail, UART3 CDC, **SPI `0x11`** (inst 0), **GPIO `0x12`**. | `.uf2` (TinyUF2) / `flash_xip` |
 | **ProbeX OB** (`HPM5100EVKRevB`) | RISC-V JTAG & cJTAG (OScan1) | Onboard RISC-V debugger with UART2 CDC (Arm & WCH disabled). | `.uf2` (TinyUF2) |
 | **akaLink Lite** | Arm SWD/JTAG, RISC-V 4-wire JTAG & cJTAG (OScan1), raw JTAG/cJTAG, WCH SDI &amp; RVSWD | Target 20-pin `J103` via SN74LVC1T45 level translators: fixed 3.3 V A-side and target `VTref` B-side, `VTref` ADC sense (`PB10`, 5.1k/5.1k divider, `1.7–5.0 V`) with loss detection, `nSRST` via `PA26`/Q104, status LEDs (`PB11`/`PB12`), UART2 CDC (`PA08`/`PA09`) shared with TDI/TDO. No programmable target supply. | .uf2 (TinyUF2) / `flash_xip` |
+| **akaLink Pro A.0** | Lite scan engine plus nTRST on J103.3 | PB10 measures VEE. Shared UART2 plus UART3 RX on J103.17. The app enables 5 V on J103.19 | Same TinyUF2 and application |
 | [**Raspberry Pi Pico 2 (RP2350)**](ports/rp2350/README.md) | Arm SWD / JTAG, RISC-V JTAG / cJTAG, WCH SDI / RVSWD | Fixed 3.3 V, nRESET, UART0, USB Full Speed | BOOTSEL, standalone UF2 |
 | [**AGM AG32 (`AG32VF303` / `VF407` / `VH407`)**](ports/ag32/README.md) | Arm SWD / JTAG, RISC-V JTAG, WCH SDI / RVSWD | Fixed 3.3 V, nRESET, UART0, I2C0, USB Full Speed, 8-pin C `PIN_MUX` + 0-LUT GPIO fallback | Single-file `.bin` (`L100` / `L48` / `Q32`, embedded FPGA bitstream) |
 
@@ -100,7 +101,7 @@ HPM53xx release builds use FGPIO scans. [The release packager](scripts/package_r
 
 **HPM5300EVK and HPM5301EVK Lite** share the FGPIO sampler for four-wire RISC-V JTAG. For a single 4-byte region, short, multi-frame and open-ended captures can use GPTMR1 when the clock and period permit. Both boards default to four buffers. To emulate Lite on the HPM5300EVK's HPM5361, set both `PROBEX_BOARD` and `BOARD` to `hpm5300evk` to preserve its clock setup and board identity.
 
-**ProbeX Lite** is the product family. HSLink Pro (`hslink_pro`, profile 3) and akaLink Lite (`akalink_lite`, profile 6) share this USB product name. Use the board profile to select firmware and check `ENUM_TUNNELS` for peripheral support.
+HSLink Pro (`hslink_pro`, profile 3) and akaLink Lite (`akalink_lite`, profile 6) appear as **ProbeX Lite**. The same akaLink image detects akaLink Pro A.0 (profile 7) and reports **ProbeX Pro**. Use the board profile to select firmware and check `ENUM_TUNNELS` for peripheral support.
 
 HSLink Pro v1.0, v1.2.1 and v1.3.1 share the `hslink_pro` UF2. Firmware reads the upper 24 bits of eFuse (OTP word 70). HSLink Pro v1.3.1 requires `0x010301`. Other 1.3.x revisions keep the target port disabled. A blank version selects the v1.0 configuration.
 
@@ -135,9 +136,15 @@ akaLink Lite keeps low-speed JTAG, cJTAG and SWD scan loops in ILM. Auto loads t
 
 Below 0.5 V the indicator treats VTref as absent. The debug interlock still requires 1.7–5.0 V. CDC traffic alone does not trigger LED2.
 
-**USB update** — In ProbeX Desktop, select the akaLink Lite board by serial number and choose **Enter UF2 Bootloader**. Check that `HPMBOOT/INFO_UF2.TXT` identifies `akalink_lite`, then copy `build/akalink-lite-uf2/output/probex.uf2` to that volume. Wait for automatic reboot. PA09 is TDO, so the EVK button procedure does not apply.
+**Unified akaLink firmware** — Build `akalink_lite` for either model and use `images/AkaLink.uf2`. Only the application samples PB08/PB09. High/high selects Lite (ID 6, one CDC), high/low selects Pro A.0 (ID 7, two CDCs). Other combinations enter ROM ISP. Assert DTR on the second Pro CDC to receive target TX on J103.17 even during four-wire JTAG. Only the Pro application enables 5 V on J103.19. The loader leaves PB13 untouched. Power may be absent throughout an update. Isolate that pin on self-powered targets.
 
-**First installation** — Use `boot/akalink_lite_bootloader.bin` from the release ZIP or build the loader separately.
+Legacy Lite TinyUF2 accepts the app directly. For stock Pro or the earlier dedicated Pro loader, back up the full flash and verify J102 recovery before replacing the loader. This replaces factory DFU and WebHID. Preserve the last 8 KiB and avoid mass erase. The new loader writes the boot signature after verifying all programmed pages. After an interruption, power-cycle and recopy the full UF2 if the signature is invalid. Older Lite apps lack Pro features. The shared HPM family ID cannot distinguish other HPM boards or verify whole-image integrity.
+
+**Hardware UF2 entry** — With the updated unified loader, bridge J101.1 (PA10) to J101.2 (3.3 V) at power-on or reset on either model. Remove the jumper when HPMBOOT appears so the next reset starts the application. Updating only the application leaves the old loader unchanged.
+
+**USB update** — In ProbeX Desktop, select the akaLink board by serial number and choose **Enter UF2 Bootloader**. Check that `HPMBOOT/INFO_UF2.TXT` identifies `akalink` (legacy `akalink_lite`), then copy `build/akalink-lite-uf2/output/probex.uf2` to that volume. Wait for automatic reboot. PA09 is TDO, so the EVK button procedure does not apply.
+
+**First installation** — Use `boot/AkaLinkBootloader.bin` from the release ZIP or build the loader separately.
 ```sh
 cmake -S uf2_boot -B build/boot-akalink-lite -G Ninja -DUF2_BOOT_BOARD=akalink_lite -DCMAKE_BUILD_TYPE=Release
 cmake --build build/boot-akalink-lite

@@ -446,6 +446,13 @@ static struct usbd_interface s_cdc_data_interface;
 void usbd_cdc_acm_set_line_coding(uint8_t busid, uint8_t intf, struct cdc_line_coding *line_coding)
 {
     (void)busid;
+#ifdef PROBEX_CDC_LOG_RX
+    if (intf >= PROBER_USB_LOG_CONTROL) {
+        if (s_usb_session == USB_SESSION_CONFIGURED && probex_board_info()->log_uart_supported)
+            log_uart_set_coding(line_coding);
+        return;
+    }
+#endif
     (void)intf;
     if (s_usb_session == USB_SESSION_CONFIGURED) {
         cdc_uart_bridge_set_line_coding(line_coding);
@@ -455,6 +462,13 @@ void usbd_cdc_acm_set_line_coding(uint8_t busid, uint8_t intf, struct cdc_line_c
 void usbd_cdc_acm_get_line_coding(uint8_t busid, uint8_t intf, struct cdc_line_coding *line_coding)
 {
     (void)busid;
+#ifdef PROBEX_CDC_LOG_RX
+    if (intf >= PROBER_USB_LOG_CONTROL) {
+        if (probex_board_info()->log_uart_supported)
+            log_uart_get_coding(line_coding);
+        return;
+    }
+#endif
     (void)intf;
     cdc_uart_bridge_get_line_coding(line_coding);
 }
@@ -462,6 +476,13 @@ void usbd_cdc_acm_get_line_coding(uint8_t busid, uint8_t intf, struct cdc_line_c
 void usbd_cdc_acm_set_dtr(uint8_t busid, uint8_t intf, bool dtr)
 {
     (void)busid;
+#ifdef PROBEX_CDC_LOG_RX
+    if (intf >= PROBER_USB_LOG_CONTROL) {
+        if (s_usb_session == USB_SESSION_CONFIGURED && probex_board_info()->log_uart_supported)
+            log_uart_set_dtr(dtr);
+        return;
+    }
+#endif
     (void)intf;
     if (s_usb_session == USB_SESSION_CONFIGURED) {
         cdc_uart_bridge_set_dtr(dtr);
@@ -471,6 +492,10 @@ void usbd_cdc_acm_set_dtr(uint8_t busid, uint8_t intf, bool dtr)
 void usbd_cdc_acm_set_rts(uint8_t busid, uint8_t intf, bool rts)
 {
     (void)busid;
+#ifdef PROBEX_CDC_LOG_RX
+    if (intf >= PROBER_USB_LOG_CONTROL)
+        return;
+#endif
     (void)intf;
     if (s_usb_session == USB_SESSION_CONFIGURED) {
         cdc_uart_bridge_set_rts(rts);
@@ -480,6 +505,10 @@ void usbd_cdc_acm_set_rts(uint8_t busid, uint8_t intf, bool rts)
 static void invalidate_usb_session(void)
 {
     s_configured = false;
+#ifdef PROBEX_CDC_LOG_RX
+    if (probex_board_info()->log_uart_supported)
+        log_uart_set_dtr(false);
+#endif
 #ifdef PROBEX_CDC_SHARED_TDI_TDO
     /* A debug session reset preserves DTR. A USB session reset must not. */
     cdc_uart_bridge_set_dtr(false);
@@ -596,6 +625,10 @@ static void reset_usb_transfers(void)
 #ifdef PROBEX_ARM_WORKER
     drop_vendor_next();
 #endif
+#ifdef PROBEX_CDC_LOG_RX
+    if (probex_board_info()->log_uart_supported)
+        log_uart_reset_transfers();
+#endif
     probex_usb_rx_queue_reset(&s_vendor_rx_queue);
     s_vendor_out_active_index = VENDOR_OUT_ACTIVE_INVALID;
     if (s_vendor_tx_slot != NULL) {
@@ -660,6 +693,10 @@ void probex_usb_init(uint8_t busid, uintptr_t reg_base)
     usbd_add_interface(busid, usbd_cdc_acm_init_intf(busid, &s_cdc_data_interface));
     usbd_add_endpoint(busid, &s_cdc_out_ep);
     usbd_add_endpoint(busid, &s_cdc_in_ep);
+#ifdef PROBEX_CDC_LOG_RX
+    if (probex_board_info()->log_uart_supported)
+        log_uart_register(busid);
+#endif
     const int status = usbd_initialize(busid, reg_base, usb_event_handler);
     if (status != 0)
         probex_fatal_reset(PROBER_FAULT_USB_INIT, 0U, (uint32_t)status);

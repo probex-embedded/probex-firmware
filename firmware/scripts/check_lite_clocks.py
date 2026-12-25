@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-3-Clause
-"""Check probex-cli probe-info JSON against the HSLink Pro or akaLink Lite FGPIO profile."""
+"""Check probex-cli probe-info JSON against the HSLink Pro or akaLink Lite/Pro FGPIO profile."""
 
 import json
 import sys
@@ -37,4 +37,4 @@ if __name__ == "__main__":
     info = json.load(sys.stdin)
     if info.get("query_errors"):
         raise SystemExit(str(info["query_errors"]))
-    check(info["capabilities"], info.get("firmware", {}).get("profile_id") == 6)
+    check(info["capabilities"], info.get("firmware", {}).get("profile_id") in (6, 7))

@@ -292,7 +292,7 @@ Recommended discovery sequence: `HELLO` → `GET_FIRMWARE_INFO` → `ENUM_TUNNEL
 | `0x07` | `GET_SESSION_NONCE` | Empty | `nonce:u32` (4 B; allowed before `HELLO`) |
 | `0x08` | `GET_USB_DIAGNOSTICS` | Empty | 11 × `u32` counters (44 B, see Section 4.2) |
 | `0x09` | `RESET_SESSION` | Empty | Empty (resets session after reply; allowed before `HELLO`) |
-| `0x0A` | `ENTER_BOOTLOADER` | Optional `destination:u8` (empty or `1`=ROM USB HID ISP, `2`=UF2 Bootloader) | Empty (releases pins, reboots after reply; UF2 returns `BUSY` if RISC-V stream active; unsupported over TCP) |
+| `0x0A` | `ENTER_BOOTLOADER` | Optional `destination:u8` (empty or `1`=ROM ISP (J101 UART on akaLink, USB HID otherwise), `2`=UF2 Bootloader) | Empty (releases pins, reboots after reply; UF2 returns `BUSY` if RISC-V stream active; unsupported over TCP) |
 | `0x0B` | `GET_FIRMWARE_INFO` | Empty | `format:u8(1), profile:u8, ver_len:u8, sha_len:u8, utc_len:u8` + ASCII strings + optional `hw_major:u8, hw_minor:u8, hw_patch:u8` |
 | `0x0C` | `GET_CDC_STATS` | Empty | 11 × `u32` counters (44 B, see Section 4.2) |
 | `0x0D` | `FAULT_RECORD` | `action:u8` (`0`=read, `1`=read & clear) | `present:u8`; if `present=1`, followed by `cause:u32, pc:u32, trap_value:u32` (13 B) |
@@ -1015,8 +1015,9 @@ Hosts should always discover capabilities dynamically via `GET_FIRMWARE_INFO`, `
 | **ProbeX OB** | `4` | `flash_uf2` | RISC-V JTAG / cJTAG (no Arm or WCH) | UART2 | Per board config | Per board config | — |
 | **ProbeX Plus** | `5` | `flash_xip` / `flash_uf2` | High-speed PLB JTAG (up to 50 MHz) & standard debug transports | Per board | Per board config | Per board config | Per board |
 | **ProbeX Lite (akaLink Lite)** | `6` | `flash_uf2` (TinyUF2) / `flash_xip` | All 6 + `nRESET` | UART2 shared with TDI/TDO | SN74LVC1T45 level shifting to VTref (1.7–5.0 V), sensing and loss detection | Blue and yellow LEDs | — |
+| **ProbeX Pro (akaLink Pro A.0)** | `7` | Shared Lite TinyUF2 and app | Lite plus nTRST (JTAG SWJ_PINS bit 6, output latch readback) | Shared UART2 and RX-only UART3 | PB10 measures VEE, app enables 5 V on J103.19 | Blue and yellow | — |
 | **HPM5E00EVK (Ethernet + USB)** | `7` | `flash_xip` | 4-wire JTAG (PLB up to 50 MHz; dual USB `PXETH-` + TCP `:7799`) | None (onboard FT2232 separate) | Fixed 3.3 V (no VTref sense/level shift) | Unsupported | SPI `0x11` (inst 0) |
 | **ESP32-C6 Wi-Fi (`probex-firmware-esp`)** | `16` | ESP-IDF | All 6 (JTAG/SWD ≤ 20 MHz, cJTAG/WCH ≤ 10 MHz; TCP `:7799`, max payload `4,092 B`) | Native USB Serial/JTAG console | Fixed 3.3 V | Unsupported | SPI `0x11` (`x1`/`x2`), private GPIO/Reset `0x80` |
 | **ProbeX Pico 2 (RP2350)** | `7` | RP2350 BOOTSEL UF2 (`PXP2-`) | All 6 + `nRESET` (PIO up to 30 MHz; USB FS; `Arm 0x10`, `RISC-V 0x3F/0x40`) | UART0 (`GP0/GP1`) | Fixed 3.3 V (no VTref sense) | Unsupported | — |
 
-HPM5E00EVK and Pico 2 both report profile ID `7` in their respective firmware builds. Use the USB product identity and reported capabilities to distinguish them.
+akaLink Pro A.0, HPM5E00EVK and Pico 2 report profile ID `7` in their respective firmware builds. Use the USB product identity and reported capabilities to distinguish them.

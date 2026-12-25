@@ -51,6 +51,13 @@ static PROBER_DEBUG_RAMFUNC void run_cdc(probex_rt_poll_t sample_poll)
         (void)probex_board_enter_bootloader(destination);
     }
     cdc_uart_bridge_poll(sample_poll);
+#ifdef PROBEX_CDC_LOG_RX
+    if (!probex_board_info()->log_uart_supported)
+        return;
+    if (sample_poll != NULL && probex_stream_is_active())
+        sample_poll(true);
+    log_uart_poll(probex_board_voltage_matched_for_debug());
+#endif
 }
 
 static void run_led(probex_rt_poll_t sample_poll)

@@ -496,7 +496,7 @@ static probex_status_t handle_arm_swj_pins(const probex_session_t *session, cons
     if (!mask || (select & ~mask))
         return reply_status(reply, opcode, PROBER_STATUS_UNAVAILABLE);
 
-    const bool attached = jtag && arm_jtag_active();
+    bool attached = jtag && arm_jtag_active();
     if (probex_pin_require(jtag ? PROBEX_PIN_JTAG : PROBEX_PIN_SWD) != PROBER_STATUS_OK ||
         (debug_transport_get_status().configured && !attached))
         return reply_status(reply, opcode, PROBER_STATUS_RESOURCE_CONFLICT);
@@ -504,6 +504,16 @@ static probex_status_t handle_arm_swj_pins(const probex_session_t *session, cons
     if (status != PROBER_STATUS_OK) {
         tunnel_arm_release_swj_pins();
         return reply_status(reply, opcode, status);
+    }
+    /* Detaching releases all pins. Do it before asserting nTRST so the
+     * direct pin session can hold it until the next command or teardown. */
+    const bool tap_reset = jtag && (select & ARM_SWJ_PIN_TRST) && !(data[1] & ARM_SWJ_PIN_TRST);
+    if (attached && tap_reset) {
+        tunnel_arm_release_swj_pins();
+        if (arm_jtag_active())
+            debug_transport_release();
+        arm_jtag_forget();
+        attached = false;
     }
     if (s_swj_transport && s_swj_transport != transport)
         tunnel_arm_release_swj_pins();
@@ -520,7 +530,7 @@ static probex_status_t handle_arm_swj_pins(const probex_session_t *session, cons
     uint8_t sample = 0U;
     bool reset_changed = false;
     status = swj_pins_sample(jtag, data[1], select, reset_supported, &sample, &reset_changed);
-    if (reset_changed || (!jtag && (select & ARM_SWJ_PIN_CLOCK) != 0U))
+    if (tap_reset || reset_changed || (!jtag && (select & ARM_SWJ_PIN_CLOCK) != 0U))
         tunnel_arm_native_forget();
     s_swj_clock_high = (sample & ARM_SWJ_PIN_CLOCK) != 0U;
     const bool clock_mismatch = ((sample ^ data[1]) & select & ARM_SWJ_PIN_CLOCK) != 0U;

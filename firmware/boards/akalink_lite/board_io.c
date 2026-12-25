@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #include "board_io.h"
+#include "board_common.h"
+#include "profile.h"
 #include "status_led.h"
 #include "probex_memory.h"
 #include <stdatomic.h>
@@ -34,6 +36,7 @@ enum {
     (IOC_PAD_PAD_CTL_SR_SET(1U) | IOC_PAD_PAD_CTL_SPD_SET(3U) | IOC_PAD_PAD_CTL_DS_SET(5U))
 
 static akalink_vtref_t s_vtref;
+static bool s_has_trst;
 static bool s_adc_ready;
 static bool s_led_ready;
 static bool s_reset_initialized;
@@ -129,8 +132,24 @@ static void akalink_debug_pins_init(void)
     s_uart_pins_muxed = false;
 }
 
-void akalink_io_init(void)
+/* SEL0 and SEL1 are hard-wired. Keep both inputs even during pin mux setup. */
+static bool read_strap(uint8_t pad, uint8_t pin)
 {
+    gpio_set_pin_input(HPM_GPIO0, GPIO_DI_GPIOB, pin);
+    gpio_route(GPIO_DI_GPIOB, pin, gpiom_soc_gpio0);
+    HPM_IOC->PAD[pad].FUNC_CTL = IOC_PAD_FUNC_CTL_ALT_SELECT_SET(0);
+    HPM_IOC->PAD[pad].PAD_CTL = IOC_PAD_PAD_CTL_HYS_SET(1U);
+    return gpio_read_pin(HPM_GPIO0, GPIO_DI_GPIOB, pin);
+}
+
+void akalink_io_init(probex_board_info_t *info)
+{
+    const akalink_model_t model = akalink_detect(read_strap(IOC_PAD_PB08, 8U), read_strap(IOC_PAD_PB09, 9U));
+    if (model == AKALINK_UNKNOWN)
+        probex_board_reset_to_rom_isp();
+    akalink_apply_model(model, info);
+    s_has_trst = info->jtag_trst_supported;
+
     /* USB DP/DM and ID/OC pins on the akaLink Lite schematic. */
     HPM_IOC->PAD[IOC_PAD_PA24].FUNC_CTL = IOC_PAD_FUNC_CTL_ANALOG_MASK;
     HPM_IOC->PAD[IOC_PAD_PA25].FUNC_CTL = IOC_PAD_FUNC_CTL_ANALOG_MASK;
@@ -139,14 +158,17 @@ void akalink_io_init(void)
     HPM_PIOC->PAD[IOC_PAD_PY00].FUNC_CTL = PIOC_PY00_FUNC_CTL_SOC_GPIO_Y_00;
     HPM_PIOC->PAD[IOC_PAD_PY01].FUNC_CTL = PIOC_PY01_FUNC_CTL_SOC_GPIO_Y_01;
 
-    /* DBE/DFU strap is DNP on the Lite board; keep it input pull-down. */
+    /* J101.1 is the active-high UF2 request at reset. Keep it pulled down. */
     HPM_IOC->PAD[IOC_PAD_PA10].FUNC_CTL = IOC_PAD_FUNC_CTL_ALT_SELECT_SET(0);
     HPM_IOC->PAD[IOC_PAD_PA10].PAD_CTL =
         IOC_PAD_PAD_CTL_HYS_SET(1U) | IOC_PAD_PAD_CTL_PE_SET(1U) | IOC_PAD_PAD_CTL_PS_SET(0U);
 
-    /* PB13 is the upstream 5V level-shifter enable, not populated on Lite.
-     * Keep the upstream default high so either carrier revision is safe. */
-    gpio0_output_init(IOC_PAD_PB13, GPIO_DO_GPIOB, akalink_power_5v_pin, AKALINK_PAD_CTL_OUTPUT, true);
+    if (model == AKALINK_PRO) {
+        /* J103.19 stays powered independently of the debug session. */
+        gpio0_output_init(IOC_PAD_PB13, GPIO_DO_GPIOB, akalink_power_5v_pin, AKALINK_PAD_CTL_OUTPUT, true);
+        gpio0_output_init(PROBER_JTAG_TRST_PAD, PROBER_JTAG_TRST_PORT, PROBER_JTAG_TRST_PIN,
+                          AKALINK_PAD_CTL_OUTPUT, true);
+    }
 
     /* LED1 (PB11, blue) and LED2 (PB12, yellow), both active high. */
     gpio0_output_init(IOC_PAD_PB11, GPIO_DO_GPIOB, akalink_led1_pin, AKALINK_PAD_CTL_OUTPUT, false);
@@ -154,7 +176,7 @@ void akalink_io_init(void)
     s_led_ready = true;
     s_leds = (akalink_leds_t){0};
 
-    /* PB10 is target VTref (ADC0 channel 2) through a 5.1k/5.1k divider. */
+    /* PB10 is target VTref (ADC0 channel 2) through a 1:1 divider on the translator rail. */
     HPM_IOC->PAD[IOC_PAD_PB10].FUNC_CTL = IOC_PAD_FUNC_CTL_ANALOG_MASK;
 
     /* PA26 high turns on Q104 and pulls target O_SRST low. */
@@ -193,6 +215,9 @@ static bool akalink_sample_vref(uint16_t *sample_mv)
     return true;
 }
 
+#ifdef PROBEX_CDC_LOG_RX
+PROBER_DEBUG_RAMFUNC
+#endif
 bool akalink_io_voltage_matched(void)
 {
     return s_vtref.status.matched;
@@ -401,6 +426,8 @@ static void debug_release_locked(bool park)
         AKALINK_GPIO_A_DO.CLEAR = 1UL << PROBER_JTAG_TCK_PIN;
         s_park_start = (uint32_t)mchtmr_get_count(HPM_MCHTMR);
     }
+    if (s_has_trst)
+        gpio_write_pin(HPM_GPIO0, GPIO_DO_GPIOA, PROBER_JTAG_TRST_PIN, 1U);
     akalink_pa28_disable();
     AKALINK_GPIO_A_OE.CLEAR = (park ? 0U : (1UL << PROBER_JTAG_TCK_PIN)) |
         (1UL << PROBER_JTAG_TDI_PIN) | (1UL << PROBER_JTAG_TDO_PIN) | AKALINK_TMS_MASK;
@@ -451,6 +478,8 @@ bool akalink_io_swj_pins(bool jtag, uint8_t output, uint8_t select, uint8_t *sam
         return false;
     }
     const uint32_t irq = disable_global_irq(CSR_MSTATUS_MIE_MASK);
+    if (s_has_trst && jtag && (select & 0x40U))
+        gpio_write_pin(HPM_GPIO0, GPIO_DO_GPIOA, PROBER_JTAG_TRST_PIN, (output >> 6) & 1U);
     if (select & 2U) {
         const bool high = (output & 2U) != 0U;
         if (jtag) {
@@ -493,6 +522,10 @@ bool akalink_io_swj_pins(bool jtag, uint8_t output, uint8_t select, uint8_t *sam
             value |= 8U;
         }
     }
+    /* U103 is unidirectional. Only the local drive state is observable. */
+    if (s_has_trst && jtag &&
+        gpio_get_pin_output_status(HPM_GPIO0, GPIO_DO_GPIOA, PROBER_JTAG_TRST_PIN))
+        value |= 0x40U;
     *sample = value;
     restore_global_irq(irq & CSR_MSTATUS_MIE_MASK);
     return true;

@@ -292,7 +292,7 @@ stateDiagram-v2
 | `0x07` | `GET_SESSION_NONCE` | 空 | `nonce:u32`（4 B，可在 `HELLO` 前调用） |
 | `0x08` | `GET_USB_DIAGNOSTICS` | 空 | 11 个 `u32` 计数器（44 B，见 4.2 节） |
 | `0x09` | `RESET_SESSION` | 空 | 空（应答发完后重置会话，可在 `HELLO` 前调用） |
-| `0x0A` | `ENTER_BOOTLOADER` | 可选 `destination:u8`（空或 `1`=ROM USB HID ISP，`2`=板载 UF2 Bootloader） | 空（释放引脚，应答发完后复位；UF2 模式下若 RISC-V 流活动返回 `BUSY`；TCP 会话不支持） |
+| `0x0A` | `ENTER_BOOTLOADER` | 可选 `destination:u8`（空或 `1`=ROM ISP（akaLink 走 J101 UART，其余沿用 USB HID），`2`=板载 UF2 Bootloader） | 空（释放引脚，应答发完后复位；UF2 模式下若 RISC-V 流活动返回 `BUSY`；TCP 会话不支持） |
 | `0x0B` | `GET_FIRMWARE_INFO` | 空 | `format:u8(1), profile:u8, ver_len:u8, sha_len:u8, utc_len:u8` + ASCII 字符串 + 可选 `hw_major:u8, hw_minor:u8, hw_patch:u8` |
 | `0x0C` | `GET_CDC_STATS` | 空 | 11 个 `u32` 计数器（44 B，见 4.2 节） |
 | `0x0D` | `FAULT_RECORD` | `action:u8`（`0`=仅读，`1`=读后清除） | `present:u8`；当 `present=1` 时后接 `cause:u32, pc:u32, trap_value:u32`（13 B） |
@@ -1011,8 +1011,9 @@ ProbeX OB 使用 FGPIO 时，四线 JTAG 最高支持 30 MHz，cJTAG 最高支�
 | **ProbeX OB** | `4` | `flash_uf2` | RISC-V JTAG / cJTAG（不含 Arm 与 WCH） | UART2 | 依板载配置 | 依板载配置 | — |
 | **ProbeX Plus** | `5` | `flash_xip` / `flash_uf2` | 高速 PLB JTAG（最高 50 MHz）与标准调试传输 | 依板型 | 依板载配置 | 依板载配置 | 依板型 |
 | **ProbeX Lite（akaLink Lite）** | `6` | `flash_uf2`（TinyUF2） / `flash_xip` | 全 6 种 + `nRESET` | UART2 与 TDI/TDO 共用 | SN74LVC1T45 跟随 VTref（1.7–5.0 V），支持测量与掉压检测 | 蓝灯和黄灯 | — |
+| **ProbeX Pro（akaLink Pro A.0）** | `7` | 与 Lite 共用 TinyUF2 和应用 | 同 Lite，另有 nTRST（JTAG SWJ_PINS 位 6，回读输出锁存值） | UART2 共享，UART3 只收 | PB10 测量 VEE，应用开启 J103.19 的 5 V | 蓝灯和黄灯 | — |
 | **HPM5E00EVK（Ethernet + USB）** | `7` | `flash_xip` | 四线 JTAG（PLB 最高 50 MHz；USB `PXETH-` + TCP `:7799` 双传输） | 无（板载 FT2232 独立） | 固定 3.3 V（无 VTref 测量/电平转换） | 不支持 | SPI `0x11`（实例 0） |
 | **ESP32-C6 Wi-Fi（`probex-firmware-esp`）** | `16` | ESP-IDF | 全 6 种（JTAG/SWD ≤ 20 MHz、cJTAG/WCH ≤ 10 MHz；TCP `:7799`，载荷上限 `4,092 B`） | 原生 USB Serial/JTAG 控制台 | 固定 3.3 V | 不支持 | SPI `0x11`（`x1`/`x2`）、私有 GPIO/复位 `0x80` |
 | **ProbeX Pico 2（RP2350）** | `7` | RP2350 BOOTSEL UF2（`PXP2-`） | 全 6 种 + `nRESET`（PIO 最高 30 MHz；USB FS；支持 `Arm 0x10`、`RISC-V 0x3F/0x40`） | UART0（`GP0/GP1`） | 固定 3.3 V（无 VTref 测量） | 不支持 | — |
 
-HPM5E00EVK 和 Pico 2 的固件均报告板型 ID `7`。主机可通过 USB 产品标识和上报的能力区分。
+akaLink Pro A.0、HPM5E00EVK 和 Pico 2 的固件均报告板型 ID `7`。主机可通过 USB 产品标识和上报的能力区分。

@@ -91,6 +91,7 @@ USB 计时诊断默认关闭。构建时用 `-DPROBEX_USB_STOP_TRACE=ON` 开启�
 | **HPM5300EVK** | 全 6 种 | 固定 3.3 V EVK 电平、UART3 串口、**SPI `0x11`**（实例 0）、**GPIO `0x12`**。 | `.uf2`（TinyUF2）/ `flash_xip` |
 | **ProbeX OB**（`HPM5100EVKRevB`） | RISC-V JTAG 与 cJTAG（OScan1） | 板载 RISC-V 调试器，配 UART2 串口（不含 Arm 与 WCH）。 | `.uf2`（TinyUF2） |
 | **akaLink Lite** | Arm SWD/JTAG、RISC-V 四线 JTAG 与 cJTAG（OScan1）、Raw JTAG/cJTAG、WCH SDI 与 RVSWD | 20-pin `J103` 目标接口经 SN74LVC1T45 电平转换：A 侧固定 3.3 V，B 侧跟随目标 `VTref`；`PB10` ADC 采样 `VTref`（5.1k/5.1k 分压，`1.7–5.0 V`）并检测掉压；`PA26`/Q104 控制 `nSRST`；状态灯 `PB11`/`PB12`；UART2 CDC（`PA08`/`PA09`）与 TDI/TDO 共用。无可编程目标供电。 | .uf2 (TinyUF2) / `flash_xip` |
+| **akaLink Pro A.0** | 与 Lite 共用扫描引擎，增加 J103.3 nTRST | PB10 测量跟随电源 VEE。保留 UART2，新增 J103.17 UART3 RX。应用开启 J103.19 的 5 V | 同一份 TinyUF2 和应用 |
 | [**Raspberry Pi Pico 2 (RP2350)**](ports/rp2350/README.md) | Arm SWD / JTAG、RISC-V JTAG / cJTAG、WCH SDI / RVSWD | 固定 3.3 V，nRESET、UART0，USB 全速 | BOOTSEL，独立 UF2 |
 | [**AGM AG32（`AG32VF303` / `VF407` / `VH407`）**](ports/ag32/README.zh-CN.md) | Arm SWD / JTAG、RISC-V JTAG、WCH SDI / RVSWD | 固定 3.3 V，nRESET、UART0、I2C0，USB 全速，8 脚纯 C `PIN_MUX` + 0-LUT GPIO 降级 | 单文件 `.bin`（`L100`/`L48`/`Q32`，内嵌 FPGA 比特流） |
 
@@ -100,7 +101,7 @@ HPM53xx 发布配置使用 FGPIO 扫描。[发布打包脚本](scripts/package_r
 
 **HPM5300EVK 与 HPM5301EVK Lite** 共用四线 RISC-V JTAG 的 FGPIO 定时采样实现。采集单个 4 字节区域时，符合时钟和周期要求的短帧、跨帧及连续采集均可使用 GPTMR1，默认配置为 4 个缓冲区。HPM5300EVK 使用 HPM5361 模拟 Lite，构建时将 `PROBEX_BOARD` 和 `BOARD` 都设为 `hpm5300evk`，以保留该板的时钟初始化和板型标识。
 
-**ProbeX Lite** 是产品系列名。HSLink Pro（`hslink_pro`，板型 ID 3）和 akaLink Lite（`akalink_lite`，板型 ID 6）共用这个 USB 产品名。按板型选择固件，通过 `ENUM_TUNNELS` 确认外设能力。
+HSLink Pro（`hslink_pro`，板型 ID 3）和 akaLink Lite（`akalink_lite`，板型 ID 6）均显示为 **ProbeX Lite**。同一份 akaLink 应用在 akaLink Pro A.0（板型 ID 7）上显示为 **ProbeX Pro**。按板型选择固件，通过 `ENUM_TUNNELS` 确认外设能力。
 
 HSLink Pro v1.0、v1.2.1 和 v1.3.1 共用 `hslink_pro` UF2。固件读取 eFuse（OTP 第 70 字的高 24 位）识别硬件。v1.3.1 需要 `0x010301`，其他 1.3.x 版本保持目标端口关闭。未写入版本时沿用 v1.0 配置。
 
@@ -135,9 +136,15 @@ akaLink Lite 将低速 JTAG、cJTAG 和 SWD 扫描循环常驻 ILM。Auto 每次
 
 指示灯将低于 0.5 V 的 VTref 视为未接目标板。调试仍要求 VTref 在 1.7–5.0 V 范围内。单独使用 CDC 串口不会触发黄灯。
 
-**USB 更新**　在 ProbeX Desktop 中按序列号选择 akaLink Lite 板卡，点击“进入 UF2 Bootloader”。确认 `HPMBOOT/INFO_UF2.TXT` 中的板型为 `akalink_lite`，将 `build/akalink-lite-uf2/output/probex.uf2` 复制到该盘，等待自动重启。PA09 接 TDO，不能使用 EVK 的按键方法。
+**akaLink 统一固件**　Lite 和 Pro A.0 均使用构建目标 `akalink_lite` 和发布包的 `images/AkaLink.uf2`。仅应用读取 PB08/PB09。高高为 Lite（ID 6，单 CDC），高低为 Pro（ID 7，双 CDC），其他组合进入 ROM ISP。Pro 的第二路 CDC 打开 DTR 后从 J103.17 接收目标 TX，四线 JTAG 期间仍可用。引导不操作 PB13。应用识别到 Pro 后才开启 J103.19 的 5 V，升级期间可能一直没有供电。连接自供电目标时隔离该脚。
 
-**首次安装**　可使用发布包中的 `boot/akalink_lite_bootloader.bin`，也可单独构建。
+旧版 Lite TinyUF2 可直接更新应用。原厂 Pro 或早期专用 Pro 引导需先备份整片并验证 J102 恢复通道，然后安装统一引导。原厂 DFU 和 WebHID 会被替换。保留末尾 8 KiB，避免整片擦除。新版引导仅在所有页写入并回读匹配后写入启动标识。中断后重新上电，若标识无效，重新复制完整 UF2。旧版 Lite 应用可回刷，缺少 Pro 专用功能。通用 HPM 标识无法区分其他 HPM 板卡，也不提供整包校验。
+
+**硬件进入 UF2**　安装新版统一引导后，Lite 和 Pro A.0 均可在上电或复位时短接 J101.1（PA10）和 J101.2（3.3 V）。出现 HPMBOOT 后移除短接，以便升级后自动进入应用。仅更新应用不会改变旧引导的行为。
+
+**USB 更新**　在 ProbeX Desktop 中按序列号选择 akaLink 板卡，点击“进入 UF2 Bootloader”。确认 `HPMBOOT/INFO_UF2.TXT` 中的板型为 `akalink`（旧版为 `akalink_lite`），将 `build/akalink-lite-uf2/output/probex.uf2` 复制到该盘，等待自动重启。PA09 接 TDO，不能使用 EVK 的按键方法。
+
+**首次安装**　可使用发布包中的 `boot/AkaLinkBootloader.bin`，也可单独构建。
 ```sh
 cmake -S uf2_boot -B build/boot-akalink-lite -G Ninja -DUF2_BOOT_BOARD=akalink_lite -DCMAKE_BUILD_TYPE=Release
 cmake --build build/boot-akalink-lite

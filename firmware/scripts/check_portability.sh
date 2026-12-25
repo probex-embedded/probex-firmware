@@ -128,6 +128,11 @@ USB_INCS=(
 
 if [[ -d "${CHERRYUSB_DIR}" ]]; then
     echo "[2/5] Host C11 syntax verification across 33 core sources + feature matrix..."
+    gcc -std=c11 -Wall -Wextra -Werror -DPROBEX_CDC_LOG_RX=1 -DPROBEX_USE_SCAN_OVERLAY=0 \
+        -DPROBEX_USB_PORT_CONFIG_HEADER=\"probex_usb_port_config.h\" \
+        "${CORE_INCS[@]}" -I boards/common -I ports/template -I "${WORK}" "${USB_INCS[@]}" \
+        tests/akalink_profile_test.c src/usb/probex_usb_descriptors.c -o "${WORK}/akalink_profile_test"
+    "${WORK}/akalink_profile_test"
     for f in "${CORE_SRCS[@]}"; do
         gcc -std=c11 -Os -Wall -Wextra -Werror -fsyntax-only \
             -DPROBEX_USE_SCAN_OVERLAY=0 \
@@ -446,6 +451,8 @@ gcc -std=c11 -Wall -Wextra -Werror -I "${FW_DIR}/boards" \
 gcc -std=c11 -Wall -Wextra -Werror "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" \
     tests/akalink_led_test.c -o "${WORK}/akalink_led_test"
 "${WORK}/akalink_led_test"
+gcc -std=c11 -Wall -Wextra -Werror tests/akalink_uart_span_test.c -o "${WORK}/akalink_uart_span_test"
+"${WORK}/akalink_uart_span_test"
 gcc -std=c11 -Wall -Wextra -Werror -I "${FW_DIR}/boards/common/fgpio" \
     tests/fgpio_timing_test.c -o "${WORK}/fgpio_timing_test"
 "${WORK}/fgpio_timing_test"

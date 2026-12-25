@@ -166,6 +166,9 @@ typedef struct probex_board_info {
     bool paced_word_stream_short;
     const probex_paced_stream_t *paced_stream; /**< NULL when timed streaming is unavailable. */
     void (*finish_swd_memory)(void); /**< Optional release after a successful drained MEM-AP batch. */
+    const char *usb_product; /**< Detected USB product name, NULL uses the build default. */
+    uint8_t profile_id; /**< Detected profile, zero uses the build default. */
+    bool log_uart_supported; /**< Independent receive-only CDC. */
     uint32_t (*hardware_version)(void); /**< Optional 0x00MMmmpp version, zero if unknown. */
     uint8_t (*get_status_led_brightness)(void); /**< Optional brightness in percent. */
     void (*set_status_led_brightness)(uint8_t percent); /**< Optional brightness, 0–100 percent. */

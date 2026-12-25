@@ -60,3 +60,11 @@ tunnel_riscv_debug_handle trv_handle_rtt_transfer trv_handle_write_memory_batch 
 tunnel_riscv_debug_handle tunnel_riscv_debug_invalidate wait_trigger_evidence.constprop.0
 tunnel_riscv_debug_stream_continue stop_paced_sample
 write_dtmcs_command.constprop.0 read_dtmcs
+# GCC outlines trigger restoration, release and native debug operations.
+finish_trigger_selection riscv_debug_restore_trigger_select
+memory_fault debug_transport_release
+probex_swd_stop probex_board_debug_pins_release
+capture_pc read_word
+word arm_dap_memory arm_dap_apv2_word
+# Clock selection and DMA setup run outside timed sampling.
+log_uart_poll start_rx
