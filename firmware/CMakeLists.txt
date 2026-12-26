@@ -4,11 +4,12 @@ cmake_minimum_required(VERSION 3.13)
 
 set(PROBEX_PORT "hpm" CACHE STRING "Target MCU port backend: hpm, rp2350, cortex_m7, or template")
 set(APP_NAME probex)
-set(probex_default_version "0.5.0")
-if(PROBEX_PORT STREQUAL "hpm" AND PROBEX_BOARD STREQUAL "probex_ob")
-    set(probex_default_version "0.5.1")
+# Keep defaults out of the cache so an incremental build follows VERSION.
+# A version supplied by the release workflow still takes precedence.
+if(NOT DEFINED PROBEX_VERSION)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
+    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" PROBEX_VERSION LIMIT_COUNT 1)
 endif()
-set(PROBEX_VERSION "${probex_default_version}" CACHE STRING "Firmware version (major.minor.patch)")
 
 if(PROBEX_PORT STREQUAL "rp2350")
     include(ports/rp2350/pico2.cmake)

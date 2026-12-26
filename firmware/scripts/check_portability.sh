@@ -40,10 +40,10 @@ fi
 WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK}"' EXIT
 
-cat > "${WORK}/probex_build_info.h" <<'EOF'
+cat > "${WORK}/probex_build_info.h" <<EOF
 #ifndef PROBEX_BUILD_INFO_H
 #define PROBEX_BUILD_INFO_H
-#define PROBER_FIRMWARE_VERSION     "0.5.0-portable"
+#define PROBER_FIRMWARE_VERSION     "$(<VERSION)-portable"
 #define PROBER_FIRMWARE_GIT_SHA     "portable"
 #define PROBER_FIRMWARE_BUILD_UTC   "2026-12-01T00:00:00Z"
 #define PROBER_FIRMWARE_PROFILE     "port-check"
