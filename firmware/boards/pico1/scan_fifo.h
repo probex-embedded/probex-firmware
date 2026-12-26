@@ -5,7 +5,11 @@
 #include <string.h>
 
 enum { MODE = 3, CLK = 4, SM = 0 };
-// SWD / cJTAG / RVSWD use the early threshold, ARM JTAG / OScan1 / RVSWD the late one.
+// Unified PIO sampling thresholds for all Pico 1 scan engines:
+// - <= SAMPLE_EARLY_MAX_HZ: rising-edge early sample (SWD, cJTAG OScan1, WCH RVSWD).
+// - >  SAMPLE_EARLY_MAX_HZ: delayed sample (1 SM cycle after rising edge for SWD/JTAG/OScan1/RVSWD),
+//   with input_sync_bypass above 15 MHz (2-cycle GPIO synchronizer skipped).
+// - >= SAMPLE_LATE_MIN_HZ: 5 SM cycles/bit falling-edge late sample (ARM JTAG, cJTAG OScan1 late, WCH RVSWD late).
 // At 125 MHz (vs 150 MHz on Pico 2), 7-8 MHz delayed sampling (+15..+24 ns) lands on
 // target SWDIO transition edges; keep early rising-edge sampling through 8 MHz.
 enum { SAMPLE_EARLY_MAX_HZ = 8000000U, SAMPLE_LATE_MIN_HZ = 25000000U };

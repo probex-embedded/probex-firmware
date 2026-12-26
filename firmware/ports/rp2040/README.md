@@ -43,6 +43,32 @@ All scan engines use pure-integer rounded PIO clock dividers (`clkdiv = round(cp
 - **WCH RVSWD (`pio1` SM0, GP3/GP4)**: 100–900 kHz, 125/250/750 kHz, and `1–6, 8, 9, 10, 12, 15, 18, 20, 25 MHz`; `wch_rvswd_early` through 8 MHz and 5-cycle falling-edge `wch_rvswd_late` at 25 MHz.
 - **CDC UART0 (GP0/GP1)**: foreground-polled USB CDC ACM bridge (default 115200 8N1, assert DTR to read). SPI and GPIO fixture tunnels are not enabled on Pico 1.
 
+### Unified PIO sampling points
+
+All Pico 1 scan engines share the same two thresholds in `firmware/boards/pico1/scan_fifo.h`:
+`SAMPLE_EARLY_MAX_HZ = 8,000,000` and `SAMPLE_LATE_MIN_HZ = 25,000,000`. Every physical rate has 4 SM cycles/bit
+(or 5 SM cycles/bit at 25 MHz for the falling-edge `late` engines), with rounded integer clock dividers.
+
+| Protocol / Engine | Clock range | Sampling mode & offset | Input sync | Verification |
+|---|---|---|---|---|
+| **Arm SWD** (`swd`, `pio0`) | 100 kHz, 500 kHz, 1–8 MHz | `early`: rising-edge sample (`swd_offset_early`) | 2-cycle sync | **Real hardware**: STM32F407VET6 & RA6E2, 30/20× tested, 100% pass |
+| **Arm SWD** (`swd`, `pio0`) | 9–12, 15 MHz | `delay`: 1 SM cycle after rising edge (`more`) | 2-cycle sync | **Real hardware**: STM32F407VET6 30/30 probe + 10/10 burst pass |
+| **Arm SWD** (`swd`, `pio0`) | 20, 25 MHz | `delay`: 1 SM cycle after rising edge (`more`) | **bypass** (>15 MHz) | **Real hardware**: STM32F407VET6 30/30 probe + 10/10 4 KiB burst pass |
+| **Arm JTAG** (`jtag`, `pio0`) | 100 kHz, 500 kHz, 1–12, 15 MHz | `more`: 1 SM cycle after rising edge | 2-cycle sync | PIO simulation + unloaded waveform pass (no JTAG target on hand) |
+| **Arm JTAG** (`jtag`, `pio0`) | 20 MHz | `more`: 1 SM cycle after rising edge | **bypass** | PIO simulation + unloaded waveform pass |
+| **Arm JTAG** (`jtag`, `pio0`) | 25 MHz | `late`: 5 SM cycles/TCK, **falling-edge sample** (`jtag_offset_late`) | **bypass** | PIO simulation + unloaded waveform pass |
+| **RISC-V cJTAG OScan1** (`oscan1*`, `pio1`) | 100 kHz, 500 kHz, 1–8 MHz | `early`: rising-edge sample (`oscan1_offset_early`, 3 TCKC slots/bit) | 2-cycle sync | PIO simulation + unloaded 17-rate OScan1 smoke pass |
+| **RISC-V cJTAG OScan1** (`oscan1*`, `pio1`) | 9–12, 15 MHz | `more`: 1 SM cycle after rising edge | 2-cycle sync | PIO simulation + unloaded smoke pass |
+| **RISC-V cJTAG OScan1** (`oscan1*`, `pio1`) | 20 MHz | `more`: 1 SM cycle after rising edge | **bypass** | PIO simulation + unloaded smoke pass |
+| **RISC-V cJTAG OScan1** (`oscan1_late`, `pio1`) | 25 MHz | `late`: 5 SM cycles/TCKC, **falling-edge sample** | **bypass** | PIO simulation + unloaded smoke pass |
+| **WCH RVSWD** (`wch_rvswd_early`, `pio1`) | 100–900 kHz, 125/250/750 kHz, 1–8 MHz | `early`: rising-edge sample, narrow/normal replies | 2-cycle sync | PIO simulation + unloaded 27-rate RVSWD smoke pass |
+| **WCH RVSWD** (`wch_rvswd`, `pio1`) | 9–12, 15, 18 MHz | normal: 1 SM cycle after rising edge | 2-cycle sync | PIO simulation + unloaded smoke pass |
+| **WCH RVSWD** (`wch_rvswd`, `pio1`) | 20 MHz | normal: 1 SM cycle after rising edge | **bypass** | PIO simulation + unloaded smoke pass |
+| **WCH RVSWD** (`wch_rvswd_late`, `pio1`) | 25 MHz | `late`: 5 SM cycles/bit, **falling-edge sample** | **bypass** | PIO simulation + unloaded smoke pass |
+| **WCH SDI** (`wch_sdi`, `pio1`) | 100–900 kHz, 125/250/750 kHz, 1–10 MHz | 8 SM cycles/reference tick, open-drain pulse width | N/A | PIO simulation + unloaded 22-rate SDI smoke pass |
+| **Core 1 `0x10` streaming** | 25 MHz SWD (`mem_swd`) | PIO hardware-paced banked MEM-AP reads, 125 MHz SysTick grid | **bypass** (>15 MHz) | **Real hardware**: STM32F407VET6, 64k samples @ 247 kS/s, 0 drops, CRC32 pass |
+| **Core 1 `0x10` streaming** | 25 MHz JTAG (`mem_jtag`) | PIO hardware-paced JTAG-DP APACC, falling-edge TDO sample | **bypass** (>15 MHz) | PIO simulation verified; live JTAG target pending |
+
 ## Measured Hardware Results
 
 Verified on Raspberry Pi Pico 1 (`125 MHz`, USB Full Speed):
