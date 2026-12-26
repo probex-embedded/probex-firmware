@@ -4,7 +4,11 @@ cmake_minimum_required(VERSION 3.13)
 
 set(PROBEX_PORT "hpm" CACHE STRING "Target MCU port backend: hpm, rp2350, cortex_m7, or template")
 set(APP_NAME probex)
-set(PROBEX_VERSION "0.5.0" CACHE STRING "Firmware version (major.minor.patch)")
+set(probex_default_version "0.5.0")
+if(PROBEX_PORT STREQUAL "hpm" AND PROBEX_BOARD STREQUAL "probex_ob")
+    set(probex_default_version "0.5.1")
+endif()
+set(PROBEX_VERSION "${probex_default_version}" CACHE STRING "Firmware version (major.minor.patch)")
 
 if(PROBEX_PORT STREQUAL "rp2350")
     include(ports/rp2350/pico2.cmake)
