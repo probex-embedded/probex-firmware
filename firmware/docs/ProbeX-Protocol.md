@@ -706,7 +706,7 @@ WCH hosts check the interface bits for native transactions and stop capture (bit
 |---:|---|---|---|
 | `0x01` | `PROBE_SWD` | `clock_hz:u32` (`0`=default) | `ack:u8, reserved:u8[3], dpidr:u32` (may return 1 B `ack` on failure) |
 | `0x02` | `TRANSFER_SWD` | `clock_hz:u32, flags:u8, reserved:u8[3][, data:u32]` | `ack:u8, reserved:u8[3][, data:u32]`; `flags`: bit 0=APnDP, bit 1=RnW, bits 3:2=A[3:2], bit 4=ORUNDETECT, bit 5=line select |
-| `0x03` / `0x04` | `MEM_READ` / `MEM_WRITE` | `clock_hz:u32, address:u32, words:u16, ap:u8, flags:u8(0)[, data]` | 32-bit MEM-AP block R/W, max `2,042` words (`8,168 B`), 4-byte aligned |
+| `0x03` / `0x04` | `MEM_READ` / `MEM_WRITE` | `clock_hz:u32, address:u32, words:u16, ap:u8, flags:u8[, base:u64 | data]` | 32-bit MEM-AP block R/W, max `2,042` words (`8,168 B`), 4-byte aligned |
 | `0x05` | `NRESET` | `operation:u8` (`0`=query, `1`=assert, `2`=release) | `asserted:u8` (gated by `ENUM_DEBUG_TRANSPORTS` feature `bit 3`) |
 | `0x06` | `ATTACH_JTAG` | `clock_hz:u32, bypass_ir_bits:u8, flags:u8, reserved:u8[2]` | `idcode:u32`; `flags=0` full attach + power-up, `bit 0=1` attach from known Run-Test/Idle |
 | `0x07` | `PERIODIC_DUMP` | 17 B+ with optional `[addr:u32, bytes:u16]` segments | Periodic memory read (Section 7.5, feature `bit 4`) |
@@ -751,12 +751,14 @@ Layout: `version:u8(1), max_ops:u8(16), reserved:u16(0), swd_flags:u16, jtag_fla
 | `4` | ADIv5 MEM-AP (`kind 5`) | `12` | Direct SWJ pin control (`0x0D`) |
 | `5` | JTAG attach from Run-Test/Idle | `13` | Cortex-M native debug (`0x0E`) |
 | `6` | Full DP/AP access (`kind 6`) | `14` | 32-item read-only `CORE_REGISTER_BATCH` (`0x09`) |
-| `7` | Recoverable per-item target fault (`0x80` flag) | `15` | JTAG core read WAIT handling |
+| `7` | Recoverable per-item target fault (`0x80` flag) | `15` | SWD APv2 block read / JTAG banked WAIT |
+
+> With bit 15 of `swd_flags`, SWD `MEM_READ` accepts a 20-byte request. Set `ap=0, flags=1` and append the 4 KiB-aligned APv2 component base as little-endian `u64`. The target address remains 32-bit. The probe preserves CSW protection attributes, restarts TAR across 1 KiB boundaries and returns exactly `words × 4` bytes on success. Use `flags=0` for APv1 and all writes. On older probes and JTAG, use extended MEM-AP operations for APv2.
 
 > Bit 15 (`0x8000`) in `jtag_flags` indicates that banked core reads handle WAIT after a register selector write. Without it, use single reads for JTAG above 1 MHz. Bit 14 alone only describes packet capacity.
 
-> Bit 14 (`0x4000`) permits up to 32 read-only items per `0x09` request on that transport. Without this bit, or for any request containing writes, the limit remains 16. The `0x0B` `max_ops` field is unchanged. akaLink Lite, HSLink Pro, HPM5301EVK Lite and HPM5300EVK all enable this capability and report `swd_flags = 0x7BDB`, `jtag_flags = 0xFEF5` with native debug enabled (`0x5BDB` / `0xDEF5` without native debug).
-> Boards with full DFP and native debug but without bit 14 report `swd_flags = 0x3BDB`, `jtag_flags = 0x3EF5` (`0x1BDB` / `0x1EF5` without native debug).
+> Bit 14 (`0x4000`) permits up to 32 read-only items per `0x09` request on that transport. Without this bit, or for any request containing writes, the limit remains 16. The `0x0B` `max_ops` field is unchanged. akaLink Lite, HSLink Pro, HPM5301EVK Lite and HPM5300EVK all enable this capability and report `swd_flags = 0xFBDB`, `jtag_flags = 0xFEF5` with native debug enabled (`0xDBDB` / `0xDEF5` without native debug).
+> Boards with full DFP and native debug but without bit 14 report `swd_flags = 0xBBDB`, `jtag_flags = 0x3EF5` (`0x9BDB` / `0x1EF5` without native debug).
 
 #### `0x0B EXECUTE_DAP_BATCH`
 

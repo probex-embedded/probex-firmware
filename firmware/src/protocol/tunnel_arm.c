@@ -21,6 +21,7 @@
 #endif
 
 #define ARM_DAP_MEMORY_BODY_SIZE 12U
+#define ARM_MEM_FLAG_APV2 1U
 #define ARM_CORE_BATCH_MAX       16U
 #define ARM_CORE_READ_MAX        32U
 #define ARM_CORE_DHCSR           0xe000edf0U
@@ -57,6 +58,7 @@
 #endif
 #define ARM_DFP_CAP_CORE_READ32 0x4000U
 #define ARM_DFP_CAP_JTAG_CORE_WAIT 0x8000U
+#define ARM_DFP_CAP_SWD_APV2_READ  0x8000U
 #define ARM_DFP_OP_SWJ_OUT           1U
 #define ARM_DFP_OP_SWD_IN            2U
 #define ARM_DFP_OP_JTAG              3U
@@ -116,6 +118,7 @@ static probex_status_t handle_get_dfp_caps(const probex_session_t *session, cons
     const bool gpio = probex_board_debug_gpio_available();
     const uint16_t swd = board->swd_max_clock_hz
         ? ARM_DFP_CAP_SWJ_OUT | ARM_DFP_CAP_SWD_IN | ARM_DFP_CAP_DAP | ARM_DFP_CAP_TARGET_SELECT |
+            ARM_DFP_CAP_SWD_APV2_READ |
             (gpio ? ARM_DFP_CAP_SWJ_PINS : 0U) | logical : 0U;
     const uint16_t jtag = board->arm_jtag_max_clock_hz && gpio
         ? ARM_DFP_CAP_SWJ_OUT | ARM_DFP_CAP_JTAG | ARM_DFP_CAP_JTAG_IDLE | ARM_DFP_CAP_JTAG_CHAIN |
@@ -894,7 +897,7 @@ tunnel_arm_memory_kind_t tunnel_arm_memory_kind(const tunnel_frame_t *request)
 {
     const uint16_t length = request->body_length;
     if (request->tunnel_id != PROBER_TUNNEL_ARM || request->flags != PROBER_FRAME_REQUEST ||
-        length < ARM_DAP_MEMORY_BODY_SIZE ||
+        length < ARM_DAP_MEMORY_BODY_SIZE || request->body[11] != 0U ||
         (request->opcode != ARM_OP_MEM_READ && request->opcode != ARM_OP_MEM_WRITE)) {
         return TUNNEL_ARM_MEMORY_NONE;
     }
@@ -946,12 +949,14 @@ static probex_status_t handle_arm_dap_memory(const probex_session_t *session, co
         (address & 3U) || address > UINT32_MAX - (words * 4U - 1U)) {
         return reply_status(reply, opcode, PROBER_STATUS_INVALID_ARGUMENT);
     }
-    if (length != ARM_DAP_MEMORY_BODY_SIZE + (read ? 0U : words * 4U)) {
-        return reply_status(reply, opcode, PROBER_STATUS_LENGTH_MISMATCH);
-    }
-    if (body[11] != 0U) {
+    const bool apv2 = body[11] == ARM_MEM_FLAG_APV2;
+    if (body[11] && (!apv2 || !read || ap || arm_jtag_selected()))
         return reply_status(reply, opcode, PROBER_STATUS_INVALID_ARGUMENT);
-    }
+    if (length != ARM_DAP_MEMORY_BODY_SIZE + (apv2 ? 8U : read ? 0U : words * 4U))
+        return reply_status(reply, opcode, PROBER_STATUS_LENGTH_MISMATCH);
+    const uint64_t base = apv2 ? probex_load_le64(body + ARM_DAP_MEMORY_BODY_SIZE) : 0U;
+    if (apv2 && ((base & 0xfffU) || (base >> 52U)))
+        return reply_status(reply, opcode, PROBER_STATUS_INVALID_ARGUMENT);
     if (read && words * 4U > tunnel_response_limit(session)) {
         return reply_status(reply, opcode, PROBER_STATUS_OVERFLOW);
     }
@@ -960,8 +965,9 @@ static probex_status_t handle_arm_dap_memory(const probex_session_t *session, co
     }
 
     const uint8_t *write_data = read ? NULL : body + ARM_DAP_MEMORY_BODY_SIZE;
-    const probex_status_t status = arm_dap_memory(hz, ap, address, words, write_data, &reply->body[0],
-                                                  session->arm_memory_queued);
+    const probex_status_t status = apv2
+        ? arm_dap_apv2_read(hz, base, address, words, reply->body)
+        : arm_dap_memory(hz, ap, address, words, write_data, reply->body, session->arm_memory_queued);
     reply_status(reply, opcode, status);
     if (read && status == PROBER_STATUS_OK) {
         reply->body_length = words * 4U;

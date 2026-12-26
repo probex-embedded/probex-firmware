@@ -702,7 +702,7 @@ WCH 主机按接口能力位启用原生事务和停机采集（位 60–63）�
 |---:|---|---|---|
 | `0x01` | `PROBE_SWD` | `clock_hz:u32`（`0` 选默认） | `ack:u8, reserved:u8[3], dpidr:u32`（失败可仅返回 1 B `ack`） |
 | `0x02` | `TRANSFER_SWD` | `clock_hz:u32, flags:u8, reserved:u8[3][, data:u32]` | `ack:u8, reserved:u8[3][, data:u32]`；`flags`: bit 0=APnDP、bit 1=RnW、bits 3:2=A[3:2]、bit 4=ORUNDETECT、bit 5=线路选择 |
-| `0x03` / `0x04` | `MEM_READ` / `MEM_WRITE` | `clock_hz:u32, address:u32, words:u16, ap:u8, flags:u8(0)[, data]` | MEM-AP 32 位块读写，单笔最多 `2,042` 字（`8,168 B`），地址须 4 B 对齐 |
+| `0x03` / `0x04` | `MEM_READ` / `MEM_WRITE` | `clock_hz:u32, address:u32, words:u16, ap:u8, flags:u8[, base:u64 | data]` | MEM-AP 32 位块读写，单笔最多 `2,042` 字（`8,168 B`），地址须 4 B 对齐 |
 | `0x05` | `NRESET` | `operation:u8`（`0`=查询、`1`=拉低、`2`=释放） | `asserted:u8`（取决于 `ENUM_DEBUG_TRANSPORTS` 特性位 `bit 3`） |
 | `0x06` | `ATTACH_JTAG` | `clock_hz:u32, bypass_ir_bits:u8, flags:u8, reserved:u8[2]` | `idcode:u32`；`flags=0` 标准附接并确认电源，`bit 0=1` 从已知 Run-Test/Idle 附接 |
 | `0x07` | `PERIODIC_DUMP` | 17 B 起 + 可选多段 `[addr:u32, bytes:u16]` | 周期内存读取（见 7.5 节，特性位 `bit 4`） |
@@ -747,12 +747,14 @@ WCH 主机按接口能力位启用原生事务和停机采集（位 60–63）�
 | `4` | ADIv5 MEM-AP（`kind 5`） | `12` | SWJ 引脚直接控制（`0x0D`） |
 | `5` | 从 Run-Test/Idle 附接 JTAG | `13` | Cortex-M 原生调试（`0x0E`） |
 | `6` | 完整 DP/AP 访问（`kind 6`） | `14` | `CORE_REGISTER_BATCH`（`0x09`）最多 32 项只读 |
-| `7` | 可恢复的逐项目标错误（`0x80` 标志） | `15` | JTAG 核寄存器读取时处理 WAIT |
+| `7` | 可恢复的逐项目标错误（`0x80` 标志） | `15` | SWD APv2 块读 / JTAG 核寄存器分组读 WAIT |
+
+> 当 `swd_flags` 位 15 置位时，SWD 的 `MEM_READ` 可发送 20 字节请求。设 `ap=0, flags=1`，在原请求后追加 4 KiB 对齐的 APv2 组件基址（小端 `u64`）。目标地址仍为 32 位。探针保留 CSW 保护属性，跨 1 KiB 边界时重设 TAR，成功时返回 `words × 4` 字节。APv1 和所有写请求仍用 `flags=0`。旧探针和 JTAG 继续使用扩展 MEM-AP 操作访问 APv2。
 
 > `jtag_flags` 位 15（`0x8000`）表示分组读取核寄存器时可以处理写选择器后返回的 WAIT。未公布该位时，JTAG 高于 1 MHz 应逐项读取。位 14 仅说明单包容量。
 
-> 位 14（`0x4000`）允许在对应链路的 `0x09` 请求中一次读取最多 32 个寄存器。未公布该位时，或请求中包含写操作时，最多 16 项。`0x0B` 的 `max_ops` 不变。akaLink Lite、HSLink Pro、HPM5301EVK Lite 和 HPM5300EVK 均启用此能力，在启用原生调试时公布 `swd_flags = 0x7BDB`、`jtag_flags = 0xFEF5`（未启用原生调试时为 `0x5BDB` / `0xDEF5`）。
-> 启用完整 DFP 与原生调试但未启用位 14 的板型公布 `swd_flags = 0x3BDB`、`jtag_flags = 0x3EF5`（未启用原生调试时为 `0x1BDB` / `0x1EF5`）。
+> 位 14（`0x4000`）允许在对应链路的 `0x09` 请求中一次读取最多 32 个寄存器。未公布该位时，或请求中包含写操作时，最多 16 项。`0x0B` 的 `max_ops` 不变。akaLink Lite、HSLink Pro、HPM5301EVK Lite 和 HPM5300EVK 均启用此能力，在启用原生调试时公布 `swd_flags = 0xFBDB`、`jtag_flags = 0xFEF5`（未启用原生调试时为 `0xDBDB` / `0xDEF5`）。
+> 启用完整 DFP 与原生调试但未启用位 14 的板型公布 `swd_flags = 0xBBDB`、`jtag_flags = 0x3EF5`（未启用原生调试时为 `0x9BDB` / `0x1EF5`）。
 
 #### `0x0B EXECUTE_DAP_BATCH`
 
