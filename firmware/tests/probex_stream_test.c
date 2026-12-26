@@ -63,6 +63,18 @@ int main(void)
     assert(probex_paced_timer_tick(30000000U, 33U, 1U, false, true, 360000000U, 1348U) == 0U);
     assert(probex_paced_timer_tick(30000000U, 20U, 4U, true, true, 360000000U, 852U) == 5U);
 
+    /* OB, four-wire JTAG, 46 clocks + 11 idle and 300 cycles of overhead. */
+    for (unsigned us = 5U; us <= 32U; ++us)
+        assert(probex_paced_ob_word_preempt(25000000U, us, 360000000U, 1121U));
+    assert(!probex_paced_ob_word_preempt(25000000U, 4U, 360000000U, 800U));
+    assert(!probex_paced_ob_word_preempt(25000000U, 33U, 360000000U, 1121U));
+    assert(!probex_paced_ob_word_preempt(25000000U, 5U, 360000000U, 0U));
+    assert(probex_paced_ob_word_preempt(25000000U, 5U, 360000000U, 1170U));
+    assert(!probex_paced_ob_word_preempt(25000000U, 5U, 360000000U, 1171U));
+    assert(probex_paced_ob_word_preempt(20000000U, 6U, 360000000U, 1128U));
+    assert(probex_paced_ob_word_preempt(30000000U, 5U, 360000000U, 852U));
+    assert(probex_paced_timer_tick(25000000U, 5U, 1U, true, false, 360000000U, 1121U) == 0U);
+
     static const probex_stream_ops_t ops = {
         .name = "test",
         .tunnel = 3,

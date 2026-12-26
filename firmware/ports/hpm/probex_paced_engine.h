@@ -35,6 +35,9 @@ typedef struct {
 unsigned probex_paced_timer_tick(uint32_t clock_hz, unsigned period_us, unsigned words,
                                  bool bounded, bool extended_single_word, uint32_t cpu_hz, uint32_t word_cycles);
 
+/** Select interrupt-driven capture for one bounded OB four-wire JTAG scan. */
+bool probex_paced_ob_word_preempt(uint32_t clock_hz, unsigned period_us, uint32_t cpu_hz, uint32_t word_cycles);
+
 /** Reset the slot queue with one slot already owned by the producer.
  * @param[out] slots Queue state.
  * @param[in] capacity Number of physical slots (1 through PROBEX_PACED_SLOT_MAX).
