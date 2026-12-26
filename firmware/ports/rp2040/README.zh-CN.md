@@ -29,7 +29,7 @@ Raspberry Pi Pico 1（RP2040，双核 Cortex-M0+ @ 125 MHz，264 KiB SRAM）可�
 
 ## 接口与时钟
 
-所有 PIO 扫描引擎在 125 MHz 主频下均采用纯整数四舍五入分频（`clkdiv = round(125M × 256 / (sm_cycles × hz)) / 256`），0.1 ~ 25 MHz 整数档位均为 0% 理论频偏：
+主频为 125 MHz。PIO 分频值按 `round(125000000 × 256 / (sm_cycles × hz)) / 256` 取整，实际频率可能与请求值略有差异。
 
 - **Arm SWD（`pio0` SM0，GP3/GP4）**：支持 `100 kHz`、`500 kHz`、`1–12 MHz`、`15`、`20`、`25 MHz`（每 bit 占 4 个 SM 周期）。
   - `≤ 8 MHz`：上升沿提前采样（`swd_offset_early`）+ 2 级输入同步器。
@@ -47,7 +47,7 @@ Raspberry Pi Pico 1（RP2040，双核 Cortex-M0+ @ 125 MHz，264 KiB SRAM）可�
 
 Pico 1 所有扫描引擎共用 `firmware/boards/pico1/scan_fifo.h` 中的两个阈值：
 `SAMPLE_EARLY_MAX_HZ = 8,000,000`、`SAMPLE_LATE_MIN_HZ = 25,000,000`。常规档位每 bit 占 4 个 SM 周期
-（25 MHz 的下降沿 `late` 引擎占 5 个 SM 周期），分频器均按四舍五入整数计算，0.1–25 MHz 整数档 0% 理论频偏。
+（25 MHz 的下降沿 `late` 引擎占 5 个 SM 周期）。
 
 | 协议 / PIO 引擎 | 时钟范围 | 采样模式与偏移 | 输入同步器 | 实测/验证状态 |
 |---|---|---|---|---|
@@ -61,8 +61,8 @@ Pico 1 所有扫描引擎共用 `firmware/boards/pico1/scan_fifo.h` 中的两个
 | **RISC-V cJTAG OScan1**（`oscan1*`，`pio1`） | 9–12、15 MHz | `more`：上升沿后 1 个 SM 周期 | 2 级同步 | PIO 仿真 + 空载冒烟通过 |
 | **RISC-V cJTAG OScan1**（`oscan1*`，`pio1`） | 20 MHz | `more`：上升沿后 1 个 SM 周期 | **旁路** | PIO 仿真 + 空载冒烟通过 |
 | **RISC-V cJTAG OScan1**（`oscan1_late`，`pio1`） | 25 MHz | `late`：5 SM 周期/TCKC，**下降沿采样** | **旁路** | PIO 仿真 + 空载冒烟通过 |
-| **WCH RVSWD**（`wch_rvswd_early`，`pio1`） | 100–900 kHz、125/250/750 kHz、1–8 MHz | `early`：上升沿采样，普通/窄回复 | 2 级同步 | PIO 仿真 + 空载 27 档 RVSWD 冒烟通过 |
-| **WCH RVSWD**（`wch_rvswd`，`pio1`） | 9–12、15、18 MHz | 普通：上升沿后 1 个 SM 周期 | 2 级同步 | PIO 仿真 + 空载冒烟通过 |
+| **WCH RVSWD**（`wch_rvswd_early`，`pio1`） | 100–900 kHz、125/250/750 kHz、1–6、8 MHz | `early`：上升沿采样，普通/窄回复 | 2 级同步 | PIO 仿真 + 空载 26 档 RVSWD 冒烟通过 |
+| **WCH RVSWD**（`wch_rvswd`，`pio1`） | 9、10、12、15、18 MHz | 普通：上升沿后 1 个 SM 周期 | 2 级同步 | PIO 仿真 + 空载冒烟通过 |
 | **WCH RVSWD**（`wch_rvswd`，`pio1`） | 20 MHz | 普通：上升沿后 1 个 SM 周期 | **旁路** | PIO 仿真 + 空载冒烟通过 |
 | **WCH RVSWD**（`wch_rvswd_late`，`pio1`） | 25 MHz | `late`：5 SM 周期/bit，**下降沿采样** | **旁路** | PIO 仿真 + 空载冒烟通过 |
 | **WCH SDI**（`wch_sdi`，`pio1`） | 100–900 kHz、125/250/750 kHz、1–10 MHz | 每基准周期 8 个 SM 周期，开漏脉宽编码 | N/A | PIO 仿真 + 空载 22 档 SDI 冒烟通过 |
@@ -116,5 +116,6 @@ cmake --build firmware/build/pico1
 - 实机 USB 与空载协议冒烟测试（断开外部目标后运行）：
   ```sh
   python3 firmware/tests/pico1_usb_smoke.py
-  python3 firmware/tests/pico1_usb_smoke.py --oscan1 --wch-unconnected
+  python3 firmware/tests/pico1_usb_smoke.py --oscan1
+  python3 firmware/tests/pico1_usb_smoke.py --wch-unconnected
   ```

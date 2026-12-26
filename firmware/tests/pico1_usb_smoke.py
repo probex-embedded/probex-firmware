@@ -10,6 +10,8 @@ import usb.core
 import usb.util
 
 SCAN_MHZ = (*range(1, 13), 15, 20, 25)
+WCH_RATES = ((5, "SDI", range(1, 11)),
+             (6, "RVSWD", (1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 15, 18, 20, 25)))
 HEADER = struct.Struct("<BBHHBB")
 
 
@@ -22,6 +24,30 @@ def request(dev, tag, opcode, body=b"", status=0, tunnel=0):
     if HEADER.unpack_from(reply) != expected:
         raise RuntimeError(f"unexpected response for tag {tag}: {reply.hex()}")
     return reply[HEADER.size:]
+
+
+def check_capabilities(dev):
+    caps = request(dev, 0x103, 0x2A)
+    version, arm, rv, arm_actions, rv_actions = struct.unpack("<BBBxII", caps)
+    if (version, arm, rv) != (1, 0x0C, 0x33) or arm_actions & 0x1FFE != 0x1FFE or rv_actions & 0xFFFF != 0xFFFF:
+        raise RuntimeError(f"unexpected native debug capabilities: {caps.hex()}")
+
+    # DFP bit 15 means APv2 block reads on SWD and core WAIT recovery on JTAG.
+    dfp = request(dev, 0x104, 0x0A, tunnel=3)
+    version, _, swd, jtag = struct.unpack("<BB2xHH4x", dfp)
+    if version != 1 or swd & 0xFBDB != 0xFBDB or jtag & 0xFEF5 != 0xFEF5:
+        raise RuntimeError(f"unexpected DFP capabilities: {dfp.hex()}")
+
+    links = request(dev, 0x105, 0x20)
+    if len(links) != 4 + 6 * 24 or links[0] != 6:
+        raise RuntimeError(f"unexpected transport table: {links.hex()}")
+    scan = [(i, name, SCAN_MHZ) for i, name in enumerate(("JTAG", "cJTAG", "SWD", "Arm JTAG"), 1)]
+    for kind, name, rates in (*scan, *WCH_RATES):
+        entry = struct.unpack_from("<BBxx5I", links, 4 + (kind - 1) * 24)
+        mask = 1 + sum(1 << mhz for mhz in rates)
+        sub_mhz = 0x1FFE0 if kind >= 5 else (1 << 5) | (1 << 11)
+        if entry != (kind, 1, max(rates) * 1000000, mask, 0, 0, sub_mhz):
+            raise RuntimeError(f"unexpected {name} capabilities {entry}")
 
 
 def smoke(dev):
@@ -45,14 +71,7 @@ def smoke(dev):
     info = request(dev, 5, 0x0B)
     if info[:2] != bytes([1, 8]) or len(info) != 5 + sum(info[2:5]):
         raise RuntimeError(f"unexpected Pico 1 firmware profile: {info.hex()}")
-    # GET_NATIVE_DEBUG_CAPS works without a target. Check all four RV32
-    # transports and all native, run-control and DM inspection actions.
-    caps = request(dev, 0x103, 0x2A)
-    if len(caps) != 12 or caps[0] != 1:
-        raise RuntimeError(f"unexpected native debug capability reply: {caps.hex()}")
-    rv_links, rv_actions = struct.unpack_from("<B5xI", caps, 2)
-    if (rv_links & 0x33) != 0x33 or (rv_actions & 0xFFFF) != 0xFFFF:
-        raise RuntimeError(f"missing Pico 1 RV32 debug capabilities: {caps.hex()}")
+    check_capabilities(dev)
     print(dev.serial_number, info[5:5 + info[2]].decode(), "USB smoke passed")
 
 
@@ -123,15 +142,9 @@ def waveform(dev, mode, mhz):
 
 def wch_unconnected(dev):
     """No target. Check exact clocks, failed discovery and cleanup after every attempt."""
-    caps = request(dev, 6, 0x20)
     sub_khz = (100, 125, 200, 250, 300, 400, 500, 600, 700, 750, 800, 900)
     tag = 7
-    for kind, name, rates in ((5, "SDI", range(1, 11)),
-                              (6, "RVSWD", (1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 15, 18, 20, 25))):
-        entry = struct.unpack_from("<BBxx5I", caps, 4 + (kind - 1) * 24)
-        mask = 1 + sum(1 << mhz for mhz in rates)
-        if entry != (kind, 1, max(rates) * 1000000, mask, 0, 0, 0x1FFE0):
-            raise RuntimeError(f"unexpected {name} capabilities {entry}")
+    for kind, name, rates in WCH_RATES:
         clocks = [khz * 1000 for khz in sub_khz] + [mhz * 1000000 for mhz in rates]
         for hz in clocks + [0, 123456, 30000000]:
             expected = 8 if hz in clocks else 2

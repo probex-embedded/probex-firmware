@@ -29,7 +29,7 @@ You can also reboot into BOOTSEL over USB via the Control tunnel `ENTER_BOOTLOAD
 
 ## Supported Interfaces and Clocks
 
-All scan engines use pure-integer rounded PIO clock dividers (`clkdiv = round(cpu_hz * 256 / (sm_cycles * hz)) / 256`) at 125 MHz (`cpu_hz = 125,000,000`) for exact 0%-error integer rates up to 25 MHz.
+At 125 MHz, the PIO divider is `round(125000000 * 256 / (sm_cycles * hz)) / 256`. The resulting clock can differ slightly from the requested frequency.
 
 - **Arm SWD (`pio0` SM0, GP3/GP4)**: `100 kHz`, `500 kHz`, `1–12 MHz`, `15`, `20`, `25 MHz` (4 SM cycles/bit).
   - `≤ 8 MHz`: rising-edge early sampling (`swd_offset_early`) with 2-cycle GPIO input synchronizer.
@@ -61,8 +61,8 @@ All Pico 1 scan engines share the same two thresholds in `firmware/boards/pico1/
 | **RISC-V cJTAG OScan1** (`oscan1*`, `pio1`) | 9–12, 15 MHz | `more`: 1 SM cycle after rising edge | 2-cycle sync | PIO simulation + unloaded smoke pass |
 | **RISC-V cJTAG OScan1** (`oscan1*`, `pio1`) | 20 MHz | `more`: 1 SM cycle after rising edge | **bypass** | PIO simulation + unloaded smoke pass |
 | **RISC-V cJTAG OScan1** (`oscan1_late`, `pio1`) | 25 MHz | `late`: 5 SM cycles/TCKC, **falling-edge sample** | **bypass** | PIO simulation + unloaded smoke pass |
-| **WCH RVSWD** (`wch_rvswd_early`, `pio1`) | 100–900 kHz, 125/250/750 kHz, 1–8 MHz | `early`: rising-edge sample, narrow/normal replies | 2-cycle sync | PIO simulation + unloaded 27-rate RVSWD smoke pass |
-| **WCH RVSWD** (`wch_rvswd`, `pio1`) | 9–12, 15, 18 MHz | normal: 1 SM cycle after rising edge | 2-cycle sync | PIO simulation + unloaded smoke pass |
+| **WCH RVSWD** (`wch_rvswd_early`, `pio1`) | 100–900 kHz, 125/250/750 kHz, 1–6, 8 MHz | `early`: rising-edge sample, narrow/normal replies | 2-cycle sync | PIO simulation + unloaded 26-rate RVSWD smoke pass |
+| **WCH RVSWD** (`wch_rvswd`, `pio1`) | 9, 10, 12, 15, 18 MHz | normal: 1 SM cycle after rising edge | 2-cycle sync | PIO simulation + unloaded smoke pass |
 | **WCH RVSWD** (`wch_rvswd`, `pio1`) | 20 MHz | normal: 1 SM cycle after rising edge | **bypass** | PIO simulation + unloaded smoke pass |
 | **WCH RVSWD** (`wch_rvswd_late`, `pio1`) | 25 MHz | `late`: 5 SM cycles/bit, **falling-edge sample** | **bypass** | PIO simulation + unloaded smoke pass |
 | **WCH SDI** (`wch_sdi`, `pio1`) | 100–900 kHz, 125/250/750 kHz, 1–10 MHz | 8 SM cycles/reference tick, open-drain pulse width | N/A | PIO simulation + unloaded 22-rate SDI smoke pass |
@@ -116,5 +116,6 @@ Pass `-Dpicotool_DIR=/path/to/lib/cmake/picotool` for offline builds. Output UF2
 - Live USB / unloaded protocol smoke test (with target disconnected):
   ```sh
   python3 firmware/tests/pico1_usb_smoke.py
-  python3 firmware/tests/pico1_usb_smoke.py --oscan1 --wch-unconnected
+  python3 firmware/tests/pico1_usb_smoke.py --oscan1
+  python3 firmware/tests/pico1_usb_smoke.py --wch-unconnected
   ```

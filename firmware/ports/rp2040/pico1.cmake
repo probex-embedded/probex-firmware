@@ -62,13 +62,9 @@ add_executable(probex ${PROBEX_CORE_C_SOURCES} ${PROBEX_PORTABLE_MEM_SOURCE}
 target_include_directories(probex PRIVATE ${PROBEX_CORE_INCLUDE_DIRS}
     boards/common ports/rp2040 ${CMAKE_CURRENT_BINARY_DIR}/generated
     ${usb}/port/rp2040 ${usb}/core ${usb}/common ${usb}/class/cdc ${usb}/osal)
-math(EXPR probex_rvswd_clock_bitmap
-     "(1<<0)|(1<<1)|(1<<2)|(1<<3)|(1<<4)|(1<<5)|(1<<6)|(1<<8)|(1<<9)|(1<<10)|(1<<12)|(1<<15)|(1<<18)|(1<<20)|(1<<25)"
-     OUTPUT_FORMAT HEXADECIMAL)
 target_compile_definitions(probex PRIVATE
     PROBEX_ENABLE_CJTAG=1 PROBEX_ENABLE_WCH=1 PROBEX_WCH_SDI_NATIVE_CLOCK=1 PROBEX_WCH_PIO=1 PROBEX_USE_SCAN_OVERLAY=0
-    WCH_RVSWD_MAX_CLOCK_HZ=25000000U
-    WCH_RVSWD_CLOCK_BITMAP=${probex_rvswd_clock_bitmap}U
+    WCH_RVSWD_MAX_CLOCK_HZ=${probex_build_jtag_max_hz}U
     PROBEX_JTAG_UNALIGNED_BURST=1 PROBEX_SBA_REGION_INCREMENT=1
     PROBEX_ENABLE_ARM_NATIVE_DEBUG=1 PROBEX_ARM_MEM_PIPELINE=1
     PROBEX_ENABLE_RV32_NATIVE_DEBUG=1
@@ -89,11 +85,10 @@ add_custom_command(TARGET probex POST_BUILD
             -DARM_WORKER=${PROBEX_PICO1_ARM_WORKER}
             -P "${CMAKE_CURRENT_LIST_DIR}/check_worker.cmake" VERBATIM)
 pico_generate_pio_header(probex ${CMAKE_CURRENT_SOURCE_DIR}/boards/pico1/scan.pio)
+pico_set_program_version(probex "${PROJECT_VERSION}")
 pico_add_extra_outputs(probex)
 
-# Keep cold protocol, target and USB logic size-optimized (-Os) to fit comfortably
-# inside RP2040's 264 KiB SRAM under copy_to_ram, while keeping PIO wire/USB/worker
-# hot paths at -O2.
+# Optimize XIP code for size and time-critical SRAM code for speed.
 set_source_files_properties(
     ${PROBEX_CORE_C_SOURCES}
     ${PROBEX_PORTABLE_MEM_SOURCE}

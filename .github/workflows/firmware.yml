@@ -228,9 +228,11 @@ jobs:
       - name: Build and check RP2040 image
         run: |
           args=()
+          expected_version=$(<firmware/VERSION)
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-            args+=("-DPROBEX_VERSION=${GITHUB_REF_NAME#v}")
+            expected_version="${GITHUB_REF_NAME#v}"
+            args+=("-DPROBEX_VERSION=$expected_version")
           fi
           cmake -S firmware -B build/pico1 -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DPROBEX_PORT=rp2040 -DPICO_SDK_PATH="$PWD/.pico-sdk" \
@@ -242,6 +244,7 @@ jobs:
           cd dist
           ../build/host/bin/picotool info ProbeX-Pico1-RP2040.uf2 | tee ../build/image-info
           grep -F "family ID 'rp2040'" ../build/image-info
+          test "$(awk '$1 == "version:" {print $2}' ../build/image-info)" = "$expected_version"
           sha256sum ProbeX-Pico1-RP2040.uf2 | tee ProbeX-Pico1-RP2040.uf2.sha256 >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload standalone UF2 and SHA-256
