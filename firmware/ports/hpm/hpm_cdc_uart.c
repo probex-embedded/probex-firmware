@@ -602,6 +602,9 @@ static void uart_discard_rx(void)
     }
 }
 
+#ifdef PROBEX_ENABLE_ARM_SWO
+static void swo_release(void);
+#endif
 __attribute__((noinline))
 static bool uart_session_reset(void)
 {
@@ -610,6 +613,9 @@ static bool uart_session_reset(void)
     }
 
     const uint32_t irq = uart_lock();
+#ifdef PROBEX_ENABLE_ARM_SWO
+    swo_release();
+#endif
     if (s_uart_tx_dma_active) {
         dma_disable_channel(TARGET_UART_DMA, TARGET_UART_TX_DMA_CHANNEL);
         dma_abort_channel(TARGET_UART_DMA, 1UL << TARGET_UART_TX_DMA_CHANNEL);
@@ -947,6 +953,10 @@ void probex_hpm_cdc_dma_set_polled(bool polled)
     s_uart_dma_polled = polled;
 }
 
+#ifdef PROBEX_ENABLE_ARM_SWO
+#include "swo_rx.inc"
+#endif
+
 void cdc_uart_bridge_init(void)
 {
     s_target_uart = probex_board_cdc_uart();
@@ -1104,6 +1114,9 @@ void cdc_uart_bridge_set_dtr(bool enabled)
 {
 #ifdef PROBEX_CDC_SHARED_TDI_TDO
     s_dtr = enabled;
+#ifdef PROBEX_ENABLE_ARM_SWO
+    if (swo.state) return;
+#endif
     probex_board_cdc_set_dtr(enabled);
 #else
     (void)enabled;
@@ -1204,6 +1217,13 @@ PROBER_DEBUG_RAMFUNC
 #endif
 void cdc_uart_bridge_poll(void (*sample_poll)(bool wait))
 {
+#ifdef PROBEX_ENABLE_ARM_SWO
+    if (swo.state) {
+        if (s_uart_dma_polled) cdc_uart_dma_isr();
+        if (!s_session_reset_requested && probex_usb_is_configured()) return;
+        s_session_reset_requested=true;
+    }
+#endif
     if (s_uart_dma_polled)
         cdc_uart_dma_isr();
     const bool tx_released = (s_uart_tx_dma_done || s_uart_tx_dma_fault) && uart_tx_dma_complete();

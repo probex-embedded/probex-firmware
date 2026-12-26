@@ -333,10 +333,24 @@ static void set_uart_mux_locked(bool enable)
     s_uart_pins_muxed = enable;
 }
 
+static volatile bool swo_rx;
+bool probex_board_swo_rx(bool enable)
+{
+    /* SWD releases/parks the wire after each transaction. RX ownership
+     * spans those gaps until STOP/RELEASE or a protocol session reset. */
+    if (enable && (!akalink_io_voltage_matched() || (s_debug_busy && !s_two_wire_active) ||
+                   s_uart_pins_muxed || probex_usb_protocol_reset_pending())) return false;
+    AKALINK_GPIO_A_OE.CLEAR = 1UL << PROBER_JTAG_TDO_PIN;
+    HPM_IOC->PAD[PROBER_JTAG_TDO_PAD].FUNC_CTL = enable ?
+        PROBER_BOARD_CDC_UART_RX_FUNC : IOC_PAD_FUNC_CTL_ALT_SELECT_SET(0);
+    swo_rx=enable;
+    return true;
+}
+
 void probex_board_cdc_set_dtr(bool enabled)
 {
     const uint32_t irq = disable_global_irq(CSR_MSTATUS_MIE_MASK);
-    set_uart_mux_locked(s_two_wire_active && enabled);
+    if (!swo_rx) set_uart_mux_locked(s_two_wire_active && enabled);
     restore_global_irq(irq & CSR_MSTATUS_MIE_MASK);
 }
 
@@ -351,6 +365,7 @@ bool akalink_io_debug_acquire(bool drive_bus, bool two_wire)
         return false;
     }
     const uint32_t irq = disable_global_irq(CSR_MSTATUS_MIE_MASK);
+    if (swo_rx && !two_wire) {restore_global_irq(irq & CSR_MSTATUS_MIE_MASK);return false;}
     if (s_debug_busy && s_two_wire_active == two_wire) {
         restore_global_irq(irq & CSR_MSTATUS_MIE_MASK);
         return true;
@@ -359,7 +374,7 @@ bool akalink_io_debug_acquire(bool drive_bus, bool two_wire)
     s_two_wire_active = two_wire;
     if (two_wire)
         AKALINK_GPIO_A_OE.CLEAR = 1UL << PROBER_JTAG_TDI_PIN;
-    set_uart_mux_locked(two_wire && cdc_uart_bridge_is_open());
+    if (!swo_rx) set_uart_mux_locked(two_wire && cdc_uart_bridge_is_open());
     akalink_pa28_disable();
     AKALINK_GPIO_A_DO.CLEAR = (1UL << PROBER_JTAG_TCK_PIN) | AKALINK_TMS_MASK;
     AKALINK_GPIO_A_DO.SET = 1UL << PROBER_JTAG_TDI_PIN;

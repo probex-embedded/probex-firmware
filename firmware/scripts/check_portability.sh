@@ -452,6 +452,8 @@ gcc -std=c11 -Wall -Wextra -Werror -I "${FW_DIR}/boards/common/fgpio" \
 gcc -std=c11 -Wall -Wextra -Werror "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" \
     -I "${FW_DIR}/boards/common" boards/common/swd_wire.c tests/swd_wire_sequence_test.c -o "${WORK}/swd_wire_sequence_test"
 "${WORK}/swd_wire_sequence_test"
+gcc -std=c11 -O2 -Wall -Wextra -Werror "${CORE_INCS[@]}" tests/swo_rx_test.c -o "${WORK}/swo_rx_test"
+"${WORK}/swo_rx_test"
 gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
     -DPROBEX_ARM_MEM_PIPELINE=1 "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" tests/arm_dfp_batch_test.c src/target/arm_dap.c \
     src/jtag/jtag_tap.c -o "${WORK}/arm_dfp_batch_test"

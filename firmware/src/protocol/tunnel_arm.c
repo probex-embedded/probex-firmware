@@ -9,6 +9,9 @@
 #include <string.h>
 
 #include "arm_dap.h"
+#ifdef PROBEX_ENABLE_ARM_SWO
+#include "swo.h"
+#endif
 #include "arm_jtag.h"
 #include "board_hal.h"
 #include "debug_transport.h"
@@ -1297,6 +1300,20 @@ probex_status_t tunnel_arm_handle(probex_session_t *session, const tunnel_frame_
 #ifdef PROBEX_ENABLE_ARM_NATIVE_DEBUG
     case ARM_OP_NATIVE_DEBUG:
         return tunnel_arm_native_handle(session, request, reply);
+#endif
+#ifdef PROBEX_ENABLE_ARM_SWO
+    case ARM_OP_SWO: {
+        if (request->body_length!=5U)
+            return reply_status(reply,opcode,PROBER_STATUS_LENGTH_MISMATCH);
+        const uint8_t op=request->body[0];
+        if (op!=SWO_CAPS && (arm_jtag_selected() || probex_pin_require(PROBEX_PIN_SWD)!=PROBER_STATUS_OK))
+            return reply_status(reply,opcode,PROBER_STATUS_RESOURCE_CONFLICT);
+        reply_status(reply,opcode,PROBER_STATUS_OK);
+        probex_status_t rc=probex_swo_command(op,probex_load_le32(request->body+1),reply->body,
+                                               tunnel_response_limit(session),&reply->body_length);
+        reply->status=(uint8_t)rc;
+        return rc;
+    }
 #endif
     case ARM_OP_PROBE_SWD:
     case ARM_OP_TRANSFER_SWD:
