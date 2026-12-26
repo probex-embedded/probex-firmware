@@ -22,6 +22,9 @@ typedef struct {
     uint8_t write;
 } probex_paced_slots_t;
 
+/** Whole microseconds per word in a prepared Arm window, or zero if unsupported. */
+unsigned probex_paced_window_tick(uint32_t clock_hz, unsigned period_us, unsigned words);
+
 /** Select the paced profile from the qualified cadence and backend bound.
  * @param[in] clock_hz Debug wire frequency.
  * @param[in] period_us Microseconds per complete group.
@@ -34,6 +37,9 @@ typedef struct {
  */
 unsigned probex_paced_timer_tick(uint32_t clock_hz, unsigned period_us, unsigned words,
                                  bool bounded, bool extended_single_word, uint32_t cpu_hz, uint32_t word_cycles);
+
+/** Select interrupt-driven capture for one bounded OB four-wire JTAG scan. */
+bool probex_paced_ob_word_preempt(uint32_t clock_hz, unsigned period_us, uint32_t cpu_hz, uint32_t word_cycles);
 
 /** Reset the slot queue with one slot already owned by the producer.
  * @param[out] slots Queue state.

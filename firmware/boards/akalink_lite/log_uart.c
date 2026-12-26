@@ -13,12 +13,14 @@
 #include "probex_pal.h"
 #include "probex_usb.h"
 
-enum { log_channel = 2, ring_size = 4096, packet_size = PROBER_USB_BULK_PACKET_SIZE_HS };
+/* UART3 uses non-cacheable DLM via the system address alias. Keep AHB SRAM
+ * available for UART2/SWO and the paced capture slots. */
+enum { log_channel = 2, ring_size = 2048, packet_size = PROBER_USB_BULK_PACKET_SIZE_HS };
 _Static_assert(log_channel != PROBER_BOARD_CDC_UART_RX_DMA_CHANNEL &&
                log_channel != PROBER_BOARD_CDC_UART_TX_DMA_CHANNEL, "UART DMA channel collision");
-static PROBER_AHB_DMA USB_MEM_ALIGNX uint8_t ring[ring_size];
-static PROBER_AHB_DMA USB_MEM_ALIGNX uint8_t packet[packet_size];
-static PROBER_AHB_DMA USB_MEM_ALIGNX uint8_t discard[packet_size];
+static PROBER_NONCACHEABLE_BSS(4) USB_MEM_ALIGNX uint8_t ring[ring_size];
+static PROBER_NONCACHEABLE_BSS(4) USB_MEM_ALIGNX uint8_t packet[packet_size];
+static PROBER_NONCACHEABLE_BSS(4) USB_MEM_ALIGNX uint8_t discard[packet_size];
 static struct cdc_line_coding requested = { .dwDTERate = 115200U, .bDataBits = 8U };
 static struct cdc_line_coding active;
 static volatile bool dtr, in_busy, out_busy, change, restart;
@@ -114,6 +116,27 @@ static __attribute__((noinline)) bool start_rx(const struct cdc_line_coding *cod
     return true;
 }
 
+/* Clock and line configuration run only outside timed transfers. */
+static __attribute__((noinline)) void restart_rx(void)
+{
+    const uint32_t key = probex_pal_usb_irq_lock();
+    const struct cdc_line_coding next = requested;
+    change = restart = false;
+    probex_pal_usb_irq_unlock(key);
+    /* Clock selection can be slow. Never run it in the USB IRQ. */
+    running = start_rx(&next);
+    if (running) {
+        active = next;
+    } else {
+        const uint32_t lock = probex_pal_usb_irq_lock();
+        if (!change) {
+            requested = active.dwDTERate ? active :
+                (struct cdc_line_coding){ .dwDTERate = 115200U, .bDataBits = 8U };
+        }
+        probex_pal_usb_irq_unlock(lock);
+    }
+}
+
 /* Poll only this DMA channel. The shared CDC interrupt owns channels 0 and 1. */
 static bool poll_rx(uint32_t *produced)
 {
@@ -156,22 +179,7 @@ void log_uart_poll(bool valid_voltage)
 
     if (!running && dtr && valid_voltage && !probex_hpm_sampling_irq_active() &&
         !probex_pal_usb_irq_deferred()) {
-        const uint32_t key = probex_pal_usb_irq_lock();
-        const struct cdc_line_coding next = requested;
-        change = restart = false;
-        probex_pal_usb_irq_unlock(key);
-        /* Clock selection can be slow. Never run it in the USB IRQ. */
-        running = start_rx(&next);
-        if (running) {
-            active = next;
-        } else {
-            const uint32_t lock = probex_pal_usb_irq_lock();
-            if (!change) {
-                requested = active.dwDTERate ? active :
-                    (struct cdc_line_coding){ .dwDTERate = 115200U, .bDataBits = 8U };
-            }
-            probex_pal_usb_irq_unlock(lock);
-        }
+        restart_rx();
         return;
     }
     uint32_t produced = 0U;

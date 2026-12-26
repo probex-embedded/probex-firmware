@@ -10,6 +10,7 @@
 /* Distinguish all APSEL values from a 52-bit APv2 base, including zero. */
 #define ARM_CORE_APV2_TAG (UINT64_C(1) << 63U)
 
+#define ARM_OP_SWO                 0x11U
 #define ARM_OP_PROBE_SWD           0x01U
 #define ARM_OP_TRANSFER_SWD        0x02U
 #define ARM_OP_MEM_READ            0x03U

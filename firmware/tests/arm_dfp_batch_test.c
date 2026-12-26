@@ -852,6 +852,87 @@ static void check_full_window(void)
     s_full_window = false;
 }
 
+static void check_apv2_paced_window(void)
+{
+    /* Exact wire order. In particular, the last AP write must target CSW,
+     * never BD0, even for an AP with nonzero SELECT1. */
+    const mem_step_t setup[] = {
+        {8U, 0U}, {2U, 0x2ba03477U}, {8U, 1U}, {2U, 48U}, {8U, 5U}, {4U, 0x1234U},
+        {8U, 0x98765df0U}, {6U, 0U}, {15U, 0U}, {14U, 0x24770011U},
+        {7U, 0U}, {14U, 2U}, {6U, 0U}, {8U, 0x98765d00U},
+        {3U, 0U}, {14U, 0xc2000052U}, {6U, 0U}, {1U, 0xc2000042U},
+        {3U, 0U}, {14U, 0xc2000042U}, {6U, 0U}, {9U, 0U},
+    };
+    const mem_step_t restore[] = {
+        {8U, 0x98765d00U}, {1U, 0xc2000052U}, {14U, 0U}, {6U, 0U},
+    };
+    for (unsigned banked = 0U; banked < 2U; ++banked) {
+        mem_step_t steps[32];
+        memcpy(steps, setup, sizeof(setup));
+        unsigned count = sizeof(setup) / sizeof(*setup);
+        steps[count++] = (mem_step_t){5U, banked ? 0xfffffff0U : 0xfffffffcU};
+        if (banked)
+            steps[count++] = (mem_step_t){8U, 0x98765d10U};
+        memcpy(steps + count, restore, sizeof(restore));
+        reset_wire();
+        set_mem_steps(steps, count + sizeof(restore) / sizeof(*restore));
+        arm_dap_apv2_window_t window;
+        const uint64_t base = UINT64_C(0x123498765000);
+        assert(arm_dap_sample_apv2_begin(&window, 100000U, base, banked ? 0xfffffff4U : 0xfffffffcU,
+                                         banked) == PROBER_STATUS_OK);
+        assert(s_mem_step == count && s_bus_open);
+        assert(arm_dap_sample_apv2_end(&window, (uint32_t)base) == PROBER_STATUS_OK);
+        assert(s_mem_step == s_mem_steps_count && !s_bus_open);
+    }
+}
+
+static void check_apv2_read(void)
+{
+    /* 48-bit SELECT1, protected CSW, 64-bit TAR and three TAR windows. */
+    mem_step_t steps[] = {
+        {8U, 0U}, {2U, 0x2ba03477U}, {8U, 1U}, {2U, 48U}, {8U, 5U}, {4U, 0x1234U},
+        {8U, 0x98765df0U}, {6U, 0U}, {15U, 0U}, {14U, 0x24770011U},
+        {7U, 0U}, {14U, 2U}, {6U, 0U}, {8U, 0x98765d00U},
+        {3U, 0U}, {14U, 0xc2000042U}, {6U, 0U}, {1U, 0xc2000052U},
+        {3U, 0U}, {14U, 0xc2000052U}, {6U, 0U}, {9U, 0U},
+        {6U, 0U}, {1U, 0xc2000042U}, {14U, 0U}, {6U, 0U},
+    };
+    uint8_t body[20] = {0xa0U, 0x86U, 1U, 0U, 0xf8U, 3U, 0U, 0U, 4U, 1U, 0U, 1U};
+    probex_store_le64(body + 12U, UINT64_C(0x0000123498765000));
+    const probex_session_t session = {.hello_complete = true, .host_max_rx_body = 2048U};
+    tunnel_frame_t request = {.body = body, .body_length = sizeof(body), .opcode = ARM_OP_MEM_READ};
+    reset_wire();
+    body[10] = 2U;
+    assert(handle_arm_dap_memory(&session, &request, &s_reply) == PROBER_STATUS_INVALID_ARGUMENT);
+    body[10] = 0U;
+    body[12] = 1U;
+    assert(handle_arm_dap_memory(&session, &request, &s_reply) == PROBER_STATUS_INVALID_ARGUMENT);
+    body[12] = 0U;
+    request.body_length = 12U;
+    assert(handle_arm_dap_memory(&session, &request, &s_reply) == PROBER_STATUS_LENGTH_MISMATCH);
+    request.body_length = 20U;
+    request.opcode = ARM_OP_MEM_WRITE;
+    assert(handle_arm_dap_memory(&session, &request, &s_reply) == PROBER_STATUS_INVALID_ARGUMENT);
+    assert(s_starts == 0U);
+    request.opcode = ARM_OP_MEM_READ;
+    s_full_window = true;
+    window_data = s_reply.body;
+    for (unsigned fault = 0; fault < 2U; ++fault) {
+        reset_wire();
+        window_index = 0U;
+        steps[22].value = fault ? 0x20U : 0U;
+        set_mem_steps(steps, sizeof(steps) / sizeof(steps[0]));
+        const probex_status_t status = handle_arm_dap_memory(&session, &request, &s_reply);
+        assert(status == (fault ? PROBER_STATUS_IO_FAULT : PROBER_STATUS_OK));
+        assert(!s_bus_open && window_index == 3U && s_mem_step == s_mem_steps_count);
+        assert(s_reply.body_length == (fault ? 0U : 1040U));
+        for (unsigned i = 0; i < s_reply.body_length; ++i)
+            assert(window_data[i] == (i < 8U ? 1U : i < 1032U ? 2U : 3U));
+    }
+    window_data = NULL;
+    s_full_window = false;
+}
+
 static bool sequences;
 
 bool probex_swd_mem_sequence_ready(void)
@@ -1224,6 +1305,8 @@ int main(void)
     check_register_window(false);
     check_bidirectional_batch();
     check_full_window();
+    check_apv2_read();
+    check_apv2_paced_window();
     check_write_window();
     reset_wire();
     const probex_session_t session = {.hello_complete = true, .host_max_rx_body = 256U};
@@ -1231,13 +1314,13 @@ int main(void)
     assert(handle_get_dfp_caps(&session, &caps_request, &s_reply) == PROBER_STATUS_OK);
     assert(s_reply.body_length == 12U && s_reply.body[0] == 1U && s_reply.body[1] == 16U);
 #ifdef PROBEX_ENABLE_ARM_NATIVE_DEBUG
-    assert(probex_load_le16(s_reply.body + 2U) == 0U && probex_load_le16(s_reply.body + 4U) == 0x7bdbU);
+    assert(probex_load_le16(s_reply.body + 2U) == 0U && probex_load_le16(s_reply.body + 4U) == 0xfbdbU);
     assert(probex_load_le16(s_reply.body + 6U) == 0xfef5U && probex_load_le32(s_reply.body + 8U) == 20000U);
     check_core_apv2(&session);
     check_apv2_jtag_point(&session);
     check_apv2_extensions(&session);
 #else
-    assert(probex_load_le16(s_reply.body + 2U) == 0U && probex_load_le16(s_reply.body + 4U) == 0x5bdbU);
+    assert(probex_load_le16(s_reply.body + 2U) == 0U && probex_load_le16(s_reply.body + 4U) == 0xdbdbU);
     assert(probex_load_le16(s_reply.body + 6U) == 0xdef5U && probex_load_le32(s_reply.body + 8U) == 20000U);
 #endif
 

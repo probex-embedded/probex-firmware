@@ -77,6 +77,7 @@ add_custom_command(TARGET probex POST_BUILD
             -DARM_WORKER=${PROBEX_PICO2_ARM_WORKER}
             -P "${CMAKE_CURRENT_LIST_DIR}/check_worker.cmake" VERBATIM)
 pico_generate_pio_header(probex ${CMAKE_CURRENT_SOURCE_DIR}/boards/pico2/scan.pio)
+pico_set_program_version(probex "${PROJECT_VERSION}")
 pico_add_extra_outputs(probex)
 
 # Reserve 16 KiB at the top of main SRAM for the protocol and IRQ stack.

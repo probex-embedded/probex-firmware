@@ -42,9 +42,12 @@ def intercept(cpu, pc, size, result):
     elif pc in skip:
         cpu.reg_write(UC_RISCV_REG_PC, cpu.reg_read(UC_RISCV_REG_RA))
     else:
-        # Unicorn's base RV32 core lacks the Zbs single-bit extract instruction.
+        # GCC emits Zbs bexti or Andes bfoz for the PA10 input bit.
+        # Unicorn's base RV32 core supports neither single-bit extraction.
         op, = unpack('<I', cpu.mem_read(pc, 4))
-        if op & 0xfe00707f == 0x48005013:
+        bexti = op & 0xfe00707f == 0x48005013
+        bfoz_pa10 = op & 0xfff0707f == 0x28a0205b  # nds.bfoz rd, rs1, 10, 10
+        if bexti or bfoz_pa10:
             src = cpu.reg_read(UC_RISCV_REG_X0 + ((op >> 15) & 31))
             cpu.reg_write(UC_RISCV_REG_X0 + ((op >> 7) & 31), (src >> ((op >> 20) & 31)) & 1)
             cpu.reg_write(UC_RISCV_REG_PC, pc + 4)

@@ -114,6 +114,9 @@ static struct {
     uint32_t handled_events;
     uint32_t period;
     uint32_t lead;
+#ifdef PROBEX_OB_FGPIO_PACED
+    uint32_t service_guard;
+#endif
     probex_status_t capture_status;
     bool streaming;
     bool preempt;
@@ -499,9 +502,9 @@ void jtag_paced_poll(bool wait)
         s_jtag_paced.period > jtag_paced_service_cycles &&
         ((s_jtag_paced.guard_word && s_jtag_paced.scan != NULL) || s_jtag_paced.capture != NULL) &&
         s_jtag_paced.timer_events == s_jtag_paced.handled_events) {
-        const uint32_t release = s_jtag_paced.due + s_jtag_paced.period - s_jtag_paced.lead;
-        /* Do not start another USB or UART service step close to the release. */
-        if ((int32_t)(release - probex_pal_cycles32_now()) <= (int32_t)jtag_paced_ob_service_guard)
+        const uint32_t next_due = s_jtag_paced.due + s_jtag_paced.period;
+        /* Reserve foreground service time relative to the next scan. */
+        if ((int32_t)(next_due - probex_pal_cycles32_now()) <= (int32_t)s_jtag_paced.service_guard)
             paced_wait_event();
     }
 #endif
@@ -578,8 +581,13 @@ static bool jtag_paced_start(const debug_transport_dmi_stream_t *stream, dmi_ker
     const uint32_t word_cycles = (scan != NULL && transport.clock_hz != 0U) ?
         (uint32_t)(((46U + idle) * (uint64_t)PROBER_BOARD_CPU_CLOCK_HZ +
             transport.clock_hz - 1U) / transport.clock_hz) + 300U : 0U;
+#ifdef PROBEX_OB_FGPIO_PACED
+    s_jtag_paced.preempt = capture == NULL && scan != NULL &&
+        probex_paced_ob_word_preempt(transport.clock_hz, period_us, PROBER_BOARD_CPU_CLOCK_HZ, word_cycles);
+#else
     s_jtag_paced.preempt = probex_paced_timer_tick(transport.clock_hz, period_us, 1U,
         capture == NULL && scan != NULL, false, PROBER_BOARD_CPU_CLOCK_HZ, word_cycles) != 0U;
+#endif
 #else
     s_jtag_paced.preempt = false;
 #endif
@@ -593,6 +601,17 @@ static bool jtag_paced_start(const debug_transport_dmi_stream_t *stream, dmi_ker
      * after the DMI frame and the timer vector's register restore. */
     s_jtag_paced.lead = s_jtag_paced.preempt ? (PROBER_BOARD_CPU_CLOCK_HZ / 10000000U) * 14U :
         paced_trace_lead(half_period < jtag_paced_max_lead_cycles ? half_period : jtag_paced_max_lead_cycles);
+#ifdef PROBEX_OB_FGPIO_PACED
+    const bool ob25 = transport.type == DEBUG_TRANSPORT_JTAG_GPIO && transport.clock_hz == 25000000U;
+    /* Cover USB interrupt masking without starving small-frame transfers.
+     * At 360 MHz, 1.6 us leaves 1224 cycles after the 5 us deadline. */
+    if (ob25 && s_jtag_paced.preempt)
+        s_jtag_paced.lead = (PROBER_BOARD_CPU_CLOCK_HZ / 10000000U) * 16U;
+    /* A set can use the timer lead as its USB guard. Reserving both delays
+     * the consumer by a full period on almost every foreground step. */
+    s_jtag_paced.service_guard = ob25 && capture != NULL ? jtag_paced_ob_service_guard :
+        jtag_paced_ob_service_guard + s_jtag_paced.lead;
+#endif
 #ifdef PROBER_BOARD_CJTAG_PACED_WORD_SCAN
     s_jtag_paced.cjtag_foreground_word = s_jtag_paced.streaming && scan == NULL && capture == NULL &&
         s_jtag_paced.guard_word && transport.type == DEBUG_TRANSPORT_CJTAG_GPIO && transport.clock_hz == 30000000U;

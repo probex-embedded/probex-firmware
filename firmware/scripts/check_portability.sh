@@ -40,10 +40,10 @@ fi
 WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK}"' EXIT
 
-cat > "${WORK}/probex_build_info.h" <<'EOF'
+cat > "${WORK}/probex_build_info.h" <<EOF
 #ifndef PROBEX_BUILD_INFO_H
 #define PROBEX_BUILD_INFO_H
-#define PROBER_FIRMWARE_VERSION     "0.5.0-portable"
+#define PROBER_FIRMWARE_VERSION     "$(<VERSION)-portable"
 #define PROBER_FIRMWARE_GIT_SHA     "portable"
 #define PROBER_FIRMWARE_BUILD_UTC   "2026-12-01T00:00:00Z"
 #define PROBER_FIRMWARE_PROFILE     "port-check"
@@ -416,9 +416,18 @@ if [[ -d "${CHERRYUSB_DIR}" ]]; then
         tests/riscv_rtt_layout_test.c src/protocol/riscv/tunnel_riscv_memory.c src/core/probex_memory.c \
         -o "${WORK}/riscv_rtt_layout_test"
     "${WORK}/riscv_rtt_layout_test"
+    gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
+        -DPROBEX_ENABLE_ARM=0 -DPROBEX_USE_SCAN_OVERLAY=0 \
+        -DPROBEX_USB_PORT_CONFIG_HEADER=\"probex_usb_port_config.h\" \
+        "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" -I "${WORK}" "${USB_INCS[@]}" \
+        tests/riscv_paced_sba_test.c src/target/riscv/riscv_debug.c src/target/riscv/riscv_debug_sba.c \
+        src/core/probex_memory.c -o "${WORK}/riscv_paced_sba_test"
+    "${WORK}/riscv_paced_sba_test"
     for mode in standard frame_dma; do
         write_flags=()
+        scope_flags=()
         if [[ "${mode}" != standard ]]; then
+            scope_flags=(-DPROBEX_JTAG_FRAME_DMA=1 -DPROBEX_JTAG_FIXED_WORD_CAPTURE=1)
             write_flags=(-DPROBEX_JTAG_SBA_READ_CONTINUATION=1 -DPROBEX_JTAG_SBA_WRITE_CONTINUATION=1)
             write_flags+=(-DPROBEX_JTAG_FRAME_DMA=1 -DPROBEX_JTAG_SBA_DIRECT_TX=1)
             gcc -std=c11 -Wall -Wextra -Werror -fsyntax-only -DPROBEX_JTAG_FIXED_WORD_CAPTURE=1 \
@@ -435,6 +444,14 @@ if [[ -d "${CHERRYUSB_DIR}" ]]; then
             src/protocol/riscv/tunnel_riscv_monitor.c src/target/riscv/riscv_debug_sba.c src/core/probex_memory.c \
             -o "${WORK}/riscv_memory_write_test"
         "${WORK}/riscv_memory_write_test"
+        gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
+            -DPROBEX_ENABLE_ARM=0 -DPROBEX_USE_SCAN_OVERLAY=0 "${scope_flags[@]}" \
+            -DPROBEX_USB_PORT_CONFIG_HEADER=\"probex_usb_port_config.h\" \
+            "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" -I "${WORK}" "${USB_INCS[@]}" \
+            tests/riscv_scope_test.c src/protocol/riscv/tunnel_riscv_monitor.c \
+            src/core/probex_stream.c src/core/probex_memory.c -o "${WORK}/riscv_scope_test"
+        "${WORK}/riscv_scope_test"
+        echo "RISC-V scope (${mode}) passed"
     done
     gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
         -DPROBEX_USB_PORT_CONFIG_HEADER=\"probex_usb_port_config.h\" \
@@ -459,6 +476,8 @@ gcc -std=c11 -Wall -Wextra -Werror -I "${FW_DIR}/boards/common/fgpio" \
 gcc -std=c11 -Wall -Wextra -Werror "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" \
     -I "${FW_DIR}/boards/common" boards/common/swd_wire.c tests/swd_wire_sequence_test.c -o "${WORK}/swd_wire_sequence_test"
 "${WORK}/swd_wire_sequence_test"
+gcc -std=c11 -O2 -Wall -Wextra -Werror "${CORE_INCS[@]}" tests/swo_rx_test.c -o "${WORK}/swo_rx_test"
+"${WORK}/swo_rx_test"
 gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
     -DPROBEX_ARM_MEM_PIPELINE=1 "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" tests/arm_dfp_batch_test.c src/target/arm_dap.c \
     src/jtag/jtag_tap.c -o "${WORK}/arm_dfp_batch_test"

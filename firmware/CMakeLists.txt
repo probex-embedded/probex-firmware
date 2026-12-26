@@ -2,12 +2,22 @@
 # SPDX-License-Identifier: BSD-3-Clause
 cmake_minimum_required(VERSION 3.13)
 
-set(PROBEX_PORT "hpm" CACHE STRING "Target MCU port backend: hpm, rp2350, cortex_m7, or template")
+set(PROBEX_PORT "hpm" CACHE STRING "Target MCU port backend: hpm, rp2350, rp2040, cortex_m7, or template")
 set(APP_NAME probex)
-set(PROBEX_VERSION "0.5.0" CACHE STRING "Firmware version (major.minor.patch)")
+# Keep defaults out of the cache so an incremental build follows VERSION.
+# A version supplied by the release workflow still takes precedence.
+if(NOT DEFINED PROBEX_VERSION)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
+    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" PROBEX_VERSION LIMIT_COUNT 1)
+endif()
 
 if(PROBEX_PORT STREQUAL "rp2350")
     include(ports/rp2350/pico2.cmake)
+    return()
+endif()
+
+if(PROBEX_PORT STREQUAL "rp2040")
+    include(ports/rp2040/pico1.cmake)
     return()
 endif()
 
@@ -374,6 +384,7 @@ if(PROBEX_BOARD STREQUAL "hslink_pro" OR PROBEX_BOARD STREQUAL "akalink_lite")
         endif()
         sdk_compile_definitions(-DPROBEX_AKALINK_LITE=1 -DPROBEX_CDC_LOG_RX=1 -DPROBEX_CDC_SHARED_TDI_TDO=1 -DPROBEX_USE_SCAN_OVERLAY=1)
         sdk_ld_options(-Wl,--emit-relocs)
+        target_compile_definitions(app PRIVATE PROBEX_ENABLE_ARM_SWO=1)
         sdk_app_src(boards/akalink_lite/board_backend.c boards/akalink_lite/log_uart.c)
     else()
         sdk_compile_definitions(-DPROBEX_USE_SCAN_OVERLAY=0)
@@ -544,6 +555,7 @@ set_source_files_properties(
     src/target/riscv/riscv_dtm.c
     src/target/riscv/riscv_dtm_batch.c
     ports/hpm/hpm_cdc_uart.c
+    boards/akalink_lite/log_uart.c
     src/usb/probex_usb.c
     src/usb/probex_usb_rx_queue.c
     src/usb/probex_vendor_tx_slots.c

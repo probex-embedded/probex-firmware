@@ -119,16 +119,20 @@ hslink_swd_rx_data_30:
     li a4, 1 << HSLINK_TCK_PIN
     li a7, 0
     li t3, 0
-    swd_rx_slot 6, 6, 8
-    swd_rx_slot 6, 6, 8
+    swd_rx_slot 6, 6, phase\@
+    swd_rx_slot 6, 6, phase\@
     .endif
     .endif
 .Lgroup\@:
     .set first_slot\@, 0
     .ifc \kind,swd_rx
     .if \mhz == 30
-    swd_rx_slot 6, 6, 8
-    swd_rx_slot 6, 6, 8, "srli a1, a7, 29", nop, nop
+    swd_rx_slot 6, 6, phase\@
+    .if phase\@ < 6
+    swd_rx_slot 6, 6, phase\@, "srli a1, a7, 30", nop, nop
+    .else
+    swd_rx_slot 6, 6, phase\@, "srli a1, a7, 29", nop, nop
+    .endif
     .set first_slot\@, 2
     .endif
     .endif
@@ -778,6 +782,22 @@ hslink_jtag_masks_30:
     .endr
     .endm
 
+    /* At 30 MHz both profiles leave three issue cycles after the load. */
+    .macro swd_rx_work cycles, work0, work1, work2
+    .ifnb \work0
+    .if \cycles != 3
+    .error "SWD work requires three idle issue slots"
+    .endif
+    \work0
+    \work1
+    \work2
+    .else
+    .rept \cycles
+    nop
+    .endr
+    .endif
+    .endm
+
     .macro swd_rx_slot low, high, phase, work0=, work1=, work2=, repeat_to=
     sw a4, HSLINK_TCK_CLEAR(a3)
     .if \phase < \low
@@ -788,9 +808,7 @@ hslink_jtag_masks_30:
     nop
     .endr
     lw t3, HSLINK_GPIOA_DI(a3)
-    .rept \low - \phase - 1
-    nop
-    .endr
+    swd_rx_work (\low - \phase - 1), "\work0", "\work1", "\work2"
     sw a4, HSLINK_TCK_SET(a3)
     srli a7, a7, 1
     bexti t3, t3, HSLINK_TMS_PIN
@@ -824,17 +842,14 @@ hslink_jtag_masks_30:
     nop
     .endr
     lw t3, HSLINK_GPIOA_DI(a3)
-    .ifnb \work0
-    .if \low + \high - \phase - 1 != 3
-    .error "SWD work requires three idle issue slots"
-    .endif
-    \work0
-    \work1
-    \work2
-    .else
-    .rept \low + \high - \phase - 1
+    .ifnb \repeat_to
+    addi t2, t2, -1
+    .rept \low + \high - \phase - 3
     nop
     .endr
+    bnez t2, \repeat_to
+    .else
+    swd_rx_work (\low + \high - \phase - 1), "\work0", "\work1", "\work2"
     .endif
     .endif
     .endm
@@ -851,8 +866,8 @@ hslink_jtag_masks_30:
 #define SWD_RX_SCAN(mhz, low, high) scan_entry swd_rx, mhz, low, high, HSLINK_SCAN_SLOTS(mhz), HSLINK_SWD_CAPTURE(mhz) ;
     HSLINK_SWD_FIXED_CLOCKS(SWD_RX_SCAN)
 
-/* One posted AP read at 360 MHz / 18. SWDIO is sampled three cycles
- * after the next fall, using the generic 20 MHz receiver's sample point.
+/* One posted AP read at 360 MHz / 18. akaLink samples in the high phase
+ * like its ordinary receiver. HSLink samples after the following fall.
  * a0: aligned result, a1: START-relative transition mask. Failure leaves RX. */
     rate_image arm_swd, 9
     .balign 32
@@ -876,8 +891,14 @@ hslink_swd_timed_read_20:
     sw a5, HSLINK_GPIOA_OE_CLEAR(a3)
     sw a6, HSLINK_GPIOA_CLEAR(a3)
     li a7, 0
+#ifdef PROBEX_AKALINK_LITE
+    li t2, 7
+    li t3, 0
+#else
     li t2, 8
-    .rept 4
+    nop
+#endif
+    .rept 3
     nop
     .endr
     sw a4, HSLINK_TCK_SET(a3)
@@ -885,6 +906,61 @@ hslink_swd_timed_read_20:
     nop
     .endr
 
+#ifdef PROBEX_AKALINK_LITE
+    .rept 3
+    swd_rx_slot 9, 9, HSLINK_SWD_CAPTURE_20
+    .endr
+    /* Finish ACK in the first data low phase. */
+    sw a4, HSLINK_TCK_CLEAR(a3)
+    nop
+    bexti t3, t3, HSLINK_TMS_PIN
+    slli t3, t3, 31
+    or a7, a7, t3
+    srli t1, a7, 29
+    addi t1, t1, -1
+    bnez t1, .Ltimed_read_fail_20
+    li a7, 0
+    sw a4, HSLINK_TCK_SET(a3)
+    nop
+    nop
+    lw t3, HSLINK_GPIOA_DI(a3)
+    .rept 5
+    nop
+    .endr
+
+    /* Clock the remaining 31 bits, then parity. */
+.Ltimed_read_data_20:
+    .rept 3
+    swd_rx_slot 9, 9, HSLINK_SWD_CAPTURE_20
+    .endr
+    swd_rx_slot 9, 9, HSLINK_SWD_CAPTURE_20, repeat_to=.Ltimed_read_data_20
+    .rept 3
+    swd_rx_slot 9, 9, HSLINK_SWD_CAPTURE_20
+    .endr
+    sw a4, HSLINK_TCK_CLEAR(a3)
+    nop
+    bexti t3, t3, HSLINK_TMS_PIN
+    slli t3, t3, 31
+    or a7, a7, t3
+    cpop t1, a7
+    andi t1, t1, 1
+    nop
+    nop
+    sw a4, HSLINK_TCK_SET(a3)
+    nop
+    nop
+    lw t3, HSLINK_GPIOA_DI(a3)
+    .rept 5
+    nop
+    .endr
+    sw a4, HSLINK_TCK_CLEAR(a3)
+    sw a5, HSLINK_GPIOA_CLEAR(a3)
+    bexti t3, t3, HSLINK_TMS_PIN
+    xor t1, t1, t3
+    .rept 5
+    nop
+    .endr
+#else
     /* ACK[0] is sampled during ACK[1], ACK[1] during ACK[2],
      * and ACK[2] during the first data slot. */
     swd_rx_slot 9, 9, 3
@@ -923,6 +999,7 @@ hslink_swd_timed_read_20:
     .rept 2
     nop
     .endr
+#endif
     sw a4, HSLINK_TCK_SET(a3)
     bnez t1, .Ltimed_read_bad_parity_20
     sw a6, HSLINK_GPIOA_SET(a3)
@@ -953,10 +1030,10 @@ hslink_swd_timed_read_20:
     .size hslink_swd_timed_read_20, . - hslink_swd_timed_read_20
 
 /* The DRW receiver retires each delayed sample in the following slot.
- * Its final three high-phase slots can do independent payload work. */
+ * Use the three slots after the load for independent payload work. */
     .equ .Ldrw_data_pin, HSLINK_TMS_PIN
     .macro drw_rx_slot work0=nop, work1=nop, work2=nop
-    swd_rx_slot 6, 6, 8, "\work0", "\work1", "\work2"
+    swd_rx_slot 6, 6, (HSLINK_SWD_CAPTURE_30 % 12), "\work0", "\work1", "\work2"
     .endm
 
     /* The request already lowered SWCLK and released PA29. Use the
@@ -1058,7 +1135,7 @@ hslink_swd_timed_read_20:
     .endr
     /* Drain ACK before entering the contiguous data and turnaround clocks. */
     sw a4, HSLINK_TCK_CLEAR(a3)
-    finish_receive HSLINK_TMS_PIN, HSLINK_GPIOA_DI, 6, 12, 8, 1
+    finish_receive HSLINK_TMS_PIN, HSLINK_GPIOA_DI, 6, 12, (HSLINK_SWD_CAPTURE_30 % 12), 1
     srli a0, a0, 29
     .else
     call hslink_swd_batch_read_ack
@@ -1515,10 +1592,12 @@ hslink_swd_write_words_30:
     sw a4, HSLINK_TCK_CLEAR(a3)
     /* The delayed load in the write turnaround already sampled ACK[2].
      * Retire it without reading back the unused turnaround bit. */
+    .if (HSLINK_SWD_CAPTURE_30 % 12) >= 6
     nop
     bexti t3, t3, HSLINK_TMS_PIN
     slli t3, t3, 31
     or a7, a7, t3
+    .endif
     srli a1, a7, 29
     addi t0, a1, -1
     bnez t0, .Ldrw_return_30

@@ -129,6 +129,7 @@ static struct {
     volatile uint32_t events;
     probex_status_t status;
     bool jtag;
+    bool apv2;
     bool fixed;
     bool guard;
     bool timer_io_ready;
@@ -136,6 +137,7 @@ static struct {
     volatile bool running;
     bool active;
 #ifdef PROBEX_HSLINK_WCH
+    arm_dap_apv2_window_t apv2_window;
     bool timer_word;
     uint8_t timer_words;
     uint8_t timer_first_lane;
@@ -250,7 +252,8 @@ void arm_paced_timer_uart_audit(uint32_t stats[3], bool clear)
 #ifdef PROBEX_ENABLE_ARM_PACED_RTT
 bool arm_paced_rtt_available(uint32_t hz, uint8_t ap)
 {
-    return !s_capture.jtag && s_capture.running && s_capture.timer_started && s_capture.timer_word && s_capture.timer_words == 1U &&
+    return !s_capture.apv2 && !s_capture.jtag && s_capture.running && s_capture.timer_started &&
+        s_capture.timer_word && s_capture.timer_words == 1U &&
         !s_capture.timer_done && hz == 30000000U && ap == s_capture.ap &&
         s_capture.period >= rtt_min_period_us * cycles_per_us;
 }
@@ -392,7 +395,7 @@ static PROBER_DEBUG_RAMFUNC void capture_timer_word(void)
     if (s_capture.jtag)
         read = arm_jtag_timer_read(lane, &value);
 #ifdef PROBEX_ENABLE_ARM_PACED_RTT
-    else if (words == 1U && s_capture.period >= rtt_min_period_us * cycles_per_us)
+    else if (words == 1U && !s_capture.apv2 && s_capture.period >= rtt_min_period_us * cycles_per_us)
         read = probex_hpm_swd_timed_transfer(0x0fU, &value);
 #endif
     else
@@ -477,6 +480,15 @@ static PROBER_DEBUG_RAMFUNC void capture_timer_event(void *ctx)
     ++s_capture.events;
 }
 
+static probex_status_t end_posted_capture(void)
+{
+#ifdef PROBEX_HSLINK_WCH
+    if (s_capture.apv2)
+        return arm_dap_sample_apv2_end(&s_capture.apv2_window, s_capture.ap);
+#endif
+    return arm_dap_sample_end((uint8_t)s_capture.ap, false);
+}
+
 static void finish_capture(probex_status_t status)
 {
     hpm_paced_timer_stop(HPM_PACED_TIMER_0);
@@ -485,7 +497,8 @@ static void finish_capture(probex_status_t status)
         probex_hpm_cdc_dma_set_polled(false);
 #endif
     probex_hpm_set_sampling_irq_active(false);
-    const bool stopping = s_capture.jtag && status == PROBER_STATUS_CANCELLED && !link_reset_pending();
+    const bool stopping = (s_capture.jtag || s_capture.apv2) && status == PROBER_STATUS_CANCELLED &&
+                          !link_reset_pending();
     if (s_capture.fixed) {
 #ifdef PROBEX_HSLINK_WCH
         if (s_capture.timer_word) {
@@ -494,7 +507,7 @@ static void finish_capture(probex_status_t status)
 #endif
         }
 #endif
-        /* Stop the timer before draining the final posted JTAG read.
+        /* Stop the timer before draining the final posted read.
          * Cancellation must also restore SELECT and CSW for the next use. */
         if ((status == PROBER_STATUS_OK || stopping) && s_capture.pending != NULL) {
             const probex_status_t drained = arm_dap_sample_flush(s_capture.pending);
@@ -507,7 +520,7 @@ static void finish_capture(probex_status_t status)
         if (!s_capture.timer_word || status == PROBER_STATUS_OK || (stopping && status == PROBER_STATUS_CANCELLED))
 #endif
         {
-            const probex_status_t cleanup = arm_dap_sample_end((uint8_t)s_capture.ap, false);
+            const probex_status_t cleanup = end_posted_capture();
             if (cleanup != PROBER_STATUS_OK && (status == PROBER_STATUS_OK || stopping))
                 status = cleanup;
         }
@@ -867,7 +880,14 @@ probex_status_t arm_paced_take(probex_vendor_tx_slot_t *slot, tunnel_reply_t *re
 static probex_status_t prepare_capture(const probex_session_t *session, const tunnel_frame_t *request)
 {
     const uint8_t *p = request->body;
-    const unsigned length = request->body_length;
+    unsigned length = request->body_length;
+#ifdef PROBEX_HSLINK_WCH
+    /* A single region plus a 64-bit AP base cannot alias a legacy region list. */
+    const bool apv2 = length == request_header + region_bytes + 8U;
+    if (apv2)
+        length -= 8U;
+    const uint64_t base = apv2 ? probex_load_le64(p + length) : 0U;
+#endif
     if (length < request_header + region_bytes || (length - request_header) % region_bytes != 0U)
         return PROBER_STATUS_LENGTH_MISMATCH;
     const bool jtag = arm_jtag_selected();
@@ -926,29 +946,31 @@ static probex_status_t prepare_capture(const probex_session_t *session, const tu
      * and committing the posted result. The phase wait is deadline alignment. */
     uint32_t word_cycles = ((UINT64_C(47) * PROBER_BOARD_CPU_CLOCK_HZ + hz - 1U) / hz) + 240U;
 #ifdef PROBEX_ENABLE_ARM_PACED_RTT
-    if (fixed && hz == 30000000U && period_us >= rtt_min_period_us) {
+    if (!apv2 && fixed && hz == 30000000U && period_us >= rtt_min_period_us) {
         /* The independent 54-clock packet also has software phase boundaries. */
         word_cycles = 54U * (PROBER_BOARD_CPU_CLOCK_HZ / 30000000U) + 700U;
     }
 #endif
-    /* JTAG uses one APACC per tick, with BD0..BD3 for a banked group.
-     * Never route a selected JTAG session through the SWD fallback. */
-    const unsigned jtag_tick = period_us / timer_words;
-    if (jtag && (!banked || (hz != 20000000U && hz != 30000000U) ||
-                 period_us % timer_words || jtag_tick < (hz == 30000000U ? 5U : 6U)))
+    /* JTAG and APv2 use one posted read per tick. Keep legacy SWD on
+     * its existing profile, including its optional concurrent RTT slot. */
+    const unsigned window_tick = banked ? probex_paced_window_tick(hz, period_us, timer_words) : 0U;
+    if (jtag && !window_tick)
         return PROBER_STATUS_UNAVAILABLE;
-    const unsigned timer_tick = jtag ? jtag_tick : probex_paced_timer_tick(hz, period_us, timer_words, fixed || banked,
+    const unsigned timer_tick = (jtag || apv2) ? window_tick :
+        probex_paced_timer_tick(hz, period_us, timer_words, fixed || banked,
 #ifdef PROBEX_ENABLE_ARM_PACED_RTT
-        fixed,
+            fixed,
 #else
-        false,
+            false,
 #endif
-        PROBER_BOARD_CPU_CLOCK_HZ, word_cycles);
+            PROBER_BOARD_CPU_CLOCK_HZ, word_cycles);
     const bool timer_word = timer_tick != 0U;
+    if (apv2 && (jtag || ap || !timer_word || (base & 0xfffU) || (base >> 52U)))
+        return PROBER_STATUS_INVALID_ARGUMENT;
 #endif
     if (total == 0U) {
 #ifdef PROBEX_ENABLE_ARM_PACED_RTT
-        if (!jtag && (!timer_word || !fixed || hz != 30000000U || period_us < rtt_min_period_us))
+        if (!jtag && !apv2 && (!timer_word || !fixed || hz != 30000000U || period_us < rtt_min_period_us))
             return PROBER_STATUS_BUSY;
 #else
         return PROBER_STATUS_INVALID_ARGUMENT;
@@ -993,10 +1015,16 @@ static probex_status_t prepare_capture(const probex_session_t *session, const tu
     if (!hpm_paced_timer_prepare(HPM_PACED_TIMER_0, tick_us, &timer_ticks))
         return PROBER_STATUS_UNAVAILABLE;
 
+    s_capture.ap = ap;
     bool posted = fixed;
     probex_status_t status;
 #ifdef PROBEX_HSLINK_WCH
-    if (jtag) {
+    s_capture.apv2 = apv2;
+    if (apv2) {
+        s_capture.ap = (uint32_t)base;
+        posted = true;
+        status = arm_dap_sample_apv2_begin(&s_capture.apv2_window, hz, base, address, !fixed);
+    } else if (jtag) {
         posted = true;
         status = arm_jtag_timer_begin((uint8_t)ap, address, !fixed);
     } else if (timer_word && !fixed) {
@@ -1015,13 +1043,12 @@ static probex_status_t prepare_capture(const probex_session_t *session, const tu
         /* Complete the CSW/TAR writes without issuing an unrequested read. */
         status = arm_dap_sample_flush(unused);
         if (status != PROBER_STATUS_OK) {
-            (void)arm_dap_sample_end((uint8_t)ap, false);
+            (void)end_posted_capture();
             return status;
         }
     }
 
     s_capture.window_count = windows;
-    s_capture.ap = ap;
     s_capture.total = total;
     s_capture.origin = 0U;
     s_capture.stride = stride;

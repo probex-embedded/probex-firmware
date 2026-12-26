@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #include "tunnel_dispatch.h"
+#ifdef PROBEX_ENABLE_ARM_SWO
+#include "swo.h"
+#endif
 #include "paced_trace.h"
 #include "scan_overlay.h"
 #include "tunnel_workspace.h"
@@ -91,6 +94,9 @@ static void reset_session_state(bool count_fault)
     arm_dap_close_batch();
     tunnel_arm_release_swj_pins();
     tunnel_arm_native_forget();
+#ifdef PROBEX_ENABLE_ARM_SWO
+    probex_swo_reset();
+#endif
     arm_jtag_forget();
     probex_board_target_reset_release();
 

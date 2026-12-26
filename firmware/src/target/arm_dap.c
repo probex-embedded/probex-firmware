@@ -440,7 +440,7 @@ static bool batch_mem_data(batch_access_t *access, uint32_t words[2], bool wide,
 
 /* Only the owner may touch SELECT/CSW between open and close. Keep
  * CSW protection attributes from the target or its DFP security view. */
-probex_status_t arm_dap_apv2_open(arm_dap_apv2_window_t *window, bool jtag, uint64_t base)
+static probex_status_t apv2_open(arm_dap_apv2_window_t *window, bool jtag, uint64_t base, bool increment)
 {
     *window = (arm_dap_apv2_window_t){.jtag = jtag};
     if ((base & 0xfffU) || (base >> 52U))
@@ -464,19 +464,25 @@ probex_status_t arm_dap_apv2_open(arm_dap_apv2_window_t *window, bool jtag, uint
     if (!(csw & 0x40U))
         return PROBER_STATUS_UNAVAILABLE;
     window->saved_csw = csw;
+    const uint32_t mode = increment ? 0x12U : 2U;
     const uint32_t mask = 0xf37U;
-    if ((csw & mask) != 2U) {
+    if ((csw & mask) != mode) {
         window->restore = true;
-        if (!batch_write(&access, AP_CSW_W, (csw & ~mask) | 2U) ||
+        if (!batch_write(&access, AP_CSW_W, (csw & ~mask) | mode) ||
             !batch_word(&access, AP_CSW_R, &csw) || !batch_complete_ap(&access, &csw) ||
             !batch_check_status(&access))
             return access.status;
-        if ((csw & mask) != 2U)
+        if ((csw & mask) != mode)
             return PROBER_STATUS_UNAVAILABLE;
     }
     if ((cfg & AP_CFG_LONG_ADDRESS) && !batch_write(&access, AP_TAR_HIGH_W, 0U))
         return access.status;
     return PROBER_STATUS_OK;
+}
+
+probex_status_t arm_dap_apv2_open(arm_dap_apv2_window_t *window, bool jtag, uint64_t base)
+{
+    return apv2_open(window, jtag, base, false);
 }
 
 probex_status_t arm_dap_apv2_word(const arm_dap_apv2_window_t *window, uint32_t address,
@@ -942,6 +948,38 @@ probex_status_t arm_dap_sample_regions(const arm_dap_sample_window_t *windows, u
 }
 #endif
 
+probex_status_t arm_dap_sample_apv2_end(arm_dap_apv2_window_t *window, uint32_t base)
+{
+    /* In bank 1 a CSW write would instead write BD0 to target RAM.
+     * SELECT1 is unchanged throughout the posted read stream. */
+    probex_status_t status = PROBER_STATUS_OK;
+    if (window->restore)
+        status = dap_write(DP_SELECT_W, base | 0xd00U) ? arm_dap_apv2_close(window) : swd_fault();
+    arm_dap_close_batch();
+    return status;
+}
+
+probex_status_t arm_dap_sample_apv2_begin(arm_dap_apv2_window_t *window, uint32_t hz,
+                                         uint64_t base, uint32_t address, bool banked)
+{
+    arm_dap_close_batch();
+    if (!probex_board_swd_prepare_clock(hz) || probex_usb_protocol_reset_pending() || !probex_swd_start(hz))
+        return PROBER_STATUS_UNAVAILABLE;
+    s_mem_ap_open = true;
+    s_window_active = true;
+    probex_status_t status = arm_dap_apv2_open(window, false, base);
+    if (status == PROBER_STATUS_OK) {
+        if (window->overrun)
+            status = PROBER_STATUS_UNAVAILABLE;
+        else if (!dap_write(AP_TAR_W, banked ? address & ~15U : address) ||
+                 (banked && !dap_write(DP_SELECT_W, (uint32_t)base | 0xd10U)))
+            status = swd_fault();
+    }
+    if (status != PROBER_STATUS_OK)
+        (void)arm_dap_sample_apv2_end(window, (uint32_t)base);
+    return status;
+}
+
 probex_status_t arm_dap_sample_begin(uint32_t hz, uint8_t ap, uint32_t address)
 {
     arm_dap_close_batch();
@@ -1098,6 +1136,46 @@ probex_status_t dap_memory(uint32_t hz, uint8_t ap, uint32_t address, unsigned w
     if (cancelled)
         return PROBER_STATUS_CANCELLED;
     return success ? PROBER_STATUS_OK : PROBER_STATUS_IO_FAULT;
+}
+
+probex_status_t arm_dap_apv2_read(uint32_t hz, uint64_t base, uint32_t address, unsigned words, uint8_t *data)
+{
+    arm_dap_close_batch();
+    if (!probex_board_swd_prepare_clock(hz) || !probex_swd_start(hz))
+        return PROBER_STATUS_UNAVAILABLE;
+
+    arm_dap_apv2_window_t window;
+    probex_status_t status = apv2_open(&window, false, base, true);
+    const unsigned burst = mem_ap_burst_words(hz);
+    while (status == PROBER_STATUS_OK && words) {
+        /* Use the same posted-read engine as MEM_READ. Reissue TAR at every
+         * 1 KiB wrap, without repeating the DPv3 discovery or CSW setup. */
+        const unsigned room = (MEM_AP_TAR_WINDOW_BYTES - address % MEM_AP_TAR_WINDOW_BYTES) / 4U;
+        const unsigned count = MIN(words, room);
+        if (window.overrun) {
+            /* The burst engine uses the standard SWD data phase on WAIT. */
+            for (unsigned i = 0; i < count; ++i) {
+                uint32_t value;
+                status = arm_dap_apv2_word(&window, address + i * 4U, &value, false);
+                if (status != PROBER_STATUS_OK)
+                    break;
+                probex_store_le32(data + i * 4U, value);
+            }
+        } else if (!mem_ap_read_words(address, count, data, burst, false)) {
+            status = swd_fault();
+        }
+        words -= count;
+        address += count * 4U;
+        data += count * 4U;
+    }
+    if (status == PROBER_STATUS_OK && !window.overrun) {
+        batch_access_t access = {0};
+        if (!batch_check_status(&access))
+            status = access.status;
+    }
+    const probex_status_t restore = arm_dap_apv2_close(&window);
+    probex_swd_stop();
+    return restore == PROBER_STATUS_OK ? status : restore;
 }
 
 probex_status_t arm_dap_memory(uint32_t hz, uint8_t ap, uint32_t address, unsigned words,

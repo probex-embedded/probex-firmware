@@ -6,6 +6,31 @@
 
 #include "probex_layout.h"
 
+/* Leave at least 35% of the period for interrupt entry, exit and foreground I/O. */
+static bool paced_word_fits(unsigned tick_us, uint32_t cpu_hz, uint32_t word_cycles)
+{
+    return word_cycles != 0U && (uint64_t)word_cycles * 100000000U <= (uint64_t)cpu_hz * tick_us * 65U;
+}
+
+bool probex_paced_ob_word_preempt(uint32_t clock_hz, unsigned period_us, uint32_t cpu_hz, uint32_t word_cycles)
+{
+    /* Short OB streams defer USB. Run the prepared scan at the timer release
+     * instead of waiting for a foreground turn between USB service steps. */
+    if (clock_hz == 25000000U)
+        return period_us >= 5U && period_us <= 32U && paced_word_fits(period_us, cpu_hz, word_cycles);
+    return probex_paced_timer_tick(clock_hz, period_us, 1U, true, false, cpu_hz, word_cycles) != 0U;
+}
+
+unsigned probex_paced_window_tick(uint32_t clock_hz, unsigned period_us, unsigned words)
+{
+    if (words == 0U || words > 4U || period_us % words)
+        return 0U;
+    const unsigned tick = period_us / words;
+    if (clock_hz == 20000000U)
+        return tick >= 6U ? tick : 0U;
+    return clock_hz == 30000000U && tick >= 5U ? tick : 0U;
+}
+
 unsigned probex_paced_timer_tick(uint32_t clock_hz, unsigned period_us, unsigned words,
                                  bool bounded, bool extended_single_word, uint32_t cpu_hz, uint32_t word_cycles)
 {
@@ -22,9 +47,8 @@ unsigned probex_paced_timer_tick(uint32_t clock_hz, unsigned period_us, unsigned
         tick_us = period_us;
     }
 
-    const uint64_t budget = (uint64_t)cpu_hz * tick_us * 65U;
     if (!bounded || words == 0U || words > 4U || period_us != words * tick_us ||
-        word_cycles == 0U || (uint64_t)word_cycles * 100000000U > budget) {
+        !paced_word_fits(tick_us, cpu_hz, word_cycles)) {
         return 0U;
     }
     return tick_us;

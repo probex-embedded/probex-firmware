@@ -9,6 +9,7 @@
 #include "../hslink_pro/scan_clocks.h"
 
 /* CDC target UART: UART2 on PA08/PA09, shared with target JTAG TDI/TDO. */
+#define PROBER_BOARD_CDC_RX_DMA_SEGMENTS         4U  /* 8 KiB, shared with SWO */
 #define PROBER_BOARD_CDC_UART_INSTANCE_NAME      "UART2"
 #define PROBER_BOARD_CDC_UART_BASE               HPM_UART2
 #define PROBER_BOARD_CDC_UART_CLOCK              clock_uart2
