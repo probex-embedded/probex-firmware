@@ -51,6 +51,7 @@ These measurements use reference hardware and report USB payload throughput. Res
 | **ProbeX OB** (`HPM5100EVKRevB`) | RISC-V JTAG / cJTAG, UART | Onboard probe, TinyUF2 |
 | **akaLink Lite** | All six transports, nRESET, UART | UART shares TDI/TDO pins, TinyUF2 |
 | [**Raspberry Pi Pico 2 (RP2350)**](firmware/ports/rp2350/README.md) | Arm SWD / JTAG, RISC-V JTAG / cJTAG, WCH SDI / RVSWD | Fixed 3.3 V, nRESET, UART0, USB Full Speed · BOOTSEL, standalone UF2 |
+| [**Raspberry Pi Pico 1 (RP2040)**](firmware/ports/rp2040/README.md) ([简体中文](firmware/ports/rp2040/README.zh-CN.md)) | Arm SWD / JTAG, RISC-V JTAG / cJTAG, WCH SDI / RVSWD (up to 25 MHz) | Fixed 3.3 V, nRESET, UART0, USB Full Speed · BOOTSEL, standalone UF2 |
 | [**AGM AG32 (`AG32VF303` / `VF407` / `VH407`)**](firmware/ports/ag32/README.md) | Arm SWD / JTAG, RISC-V JTAG, WCH SDI / RVSWD | Fixed 3.3 V, nRESET, UART0, I2C0, USB Full Speed · 2K-LUT on-chip FPGA (or 0-LUT GPIO fallback), `L100` / `L48` / `Q32` single-file `.bin` |
 
 ## Turn a Pico 2 into a debug probe
@@ -80,6 +81,7 @@ AG32 (`AG32VF303` / `AG32VF407` / `AG32VH407`, `AGRV2K` die) pairs a single-core
 Choose a branch in [Build firmware](https://github.com/probex-embedded/probex-firmware/actions/workflows/firmware.yml) and select **Run workflow**. Download the artifact for your board, extract it and run `sha256sum -c *.sha256`.
 
 - **Pico 2** — `ProbeX-Pico2-RP2350` contains the UF2 and its checksum.
+- **Pico 1** — `ProbeX-Pico1-RP2040` contains the standalone RP2040 UF2 and its checksum. See [Pico 1 port guide](firmware/ports/rp2040/README.md) ([简体中文](firmware/ports/rp2040/README.zh-CN.md)).
 - **AG32 (Linux & Windows CI)** — `ProbeX-AG32-*` builds `l100`, `l48`, `q32` (FPGA mode) and `l100` (`gpio-allpins` 0-LUT mode) on both `ubuntu-24.04` and `windows-latest`, verifying `<= 256 KiB` Flash, `<= 12 KiB` ITIM and `.text.sram` placement.
 - **HPM53xx** — `ProbeX-HPM53xx-…-images` contains the image ZIP and its checksum. The ZIP includes seven applications, four bootloaders and per-file checksums.
 
