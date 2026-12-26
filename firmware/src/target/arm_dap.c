@@ -948,6 +948,38 @@ probex_status_t arm_dap_sample_regions(const arm_dap_sample_window_t *windows, u
 }
 #endif
 
+probex_status_t arm_dap_sample_apv2_end(arm_dap_apv2_window_t *window, uint32_t base)
+{
+    /* In bank 1 a CSW write would instead write BD0 to target RAM.
+     * SELECT1 is unchanged throughout the posted read stream. */
+    probex_status_t status = PROBER_STATUS_OK;
+    if (window->restore)
+        status = dap_write(DP_SELECT_W, base | 0xd00U) ? arm_dap_apv2_close(window) : swd_fault();
+    arm_dap_close_batch();
+    return status;
+}
+
+probex_status_t arm_dap_sample_apv2_begin(arm_dap_apv2_window_t *window, uint32_t hz,
+                                         uint64_t base, uint32_t address, bool banked)
+{
+    arm_dap_close_batch();
+    if (!probex_board_swd_prepare_clock(hz) || probex_usb_protocol_reset_pending() || !probex_swd_start(hz))
+        return PROBER_STATUS_UNAVAILABLE;
+    s_mem_ap_open = true;
+    s_window_active = true;
+    probex_status_t status = arm_dap_apv2_open(window, false, base);
+    if (status == PROBER_STATUS_OK) {
+        if (window->overrun)
+            status = PROBER_STATUS_UNAVAILABLE;
+        else if (!dap_write(AP_TAR_W, banked ? address & ~15U : address) ||
+                 (banked && !dap_write(DP_SELECT_W, (uint32_t)base | 0xd10U)))
+            status = swd_fault();
+    }
+    if (status != PROBER_STATUS_OK)
+        (void)arm_dap_sample_apv2_end(window, (uint32_t)base);
+    return status;
+}
+
 probex_status_t arm_dap_sample_begin(uint32_t hz, uint8_t ap, uint32_t address)
 {
     arm_dap_close_batch();

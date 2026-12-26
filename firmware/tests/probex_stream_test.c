@@ -63,6 +63,20 @@ int main(void)
     assert(probex_paced_timer_tick(30000000U, 33U, 1U, false, true, 360000000U, 1348U) == 0U);
     assert(probex_paced_timer_tick(30000000U, 20U, 4U, true, true, 360000000U, 852U) == 5U);
 
+    /* 25 k groups/s for four words. The maximum is still wire-clock dependent. */
+    for (unsigned words = 1U; words <= 4U; ++words) {
+        assert(probex_paced_window_tick(20000000U, 10U * words, words) == 10U);
+        assert(probex_paced_window_tick(30000000U, 10U * words, words) == 10U);
+        assert(probex_paced_window_tick(20000000U, 6U * words, words) == 6U);
+        assert(probex_paced_window_tick(20000000U, 5U * words, words) == 0U);
+        assert(probex_paced_window_tick(30000000U, 5U * words, words) == 5U);
+        assert(probex_paced_window_tick(30000000U, 4U * words, words) == 0U);
+    }
+    assert(!probex_paced_window_tick(30000000U, 41U, 4U));
+    assert(!probex_paced_window_tick(30000000U, 40U, 0U));
+    assert(!probex_paced_window_tick(30000000U, 40U, 5U));
+    assert(!probex_paced_window_tick(15000000U, 40U, 4U));
+
     /* OB, four-wire JTAG, 46 clocks + 11 idle and 300 cycles of overhead. */
     for (unsigned us = 5U; us <= 32U; ++us)
         assert(probex_paced_ob_word_preempt(25000000U, us, 360000000U, 1121U));

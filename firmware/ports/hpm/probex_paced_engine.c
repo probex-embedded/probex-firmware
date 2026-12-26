@@ -21,6 +21,16 @@ bool probex_paced_ob_word_preempt(uint32_t clock_hz, unsigned period_us, uint32_
     return probex_paced_timer_tick(clock_hz, period_us, 1U, true, false, cpu_hz, word_cycles) != 0U;
 }
 
+unsigned probex_paced_window_tick(uint32_t clock_hz, unsigned period_us, unsigned words)
+{
+    if (words == 0U || words > 4U || period_us % words)
+        return 0U;
+    const unsigned tick = period_us / words;
+    if (clock_hz == 20000000U)
+        return tick >= 6U ? tick : 0U;
+    return clock_hz == 30000000U && tick >= 5U ? tick : 0U;
+}
+
 unsigned probex_paced_timer_tick(uint32_t clock_hz, unsigned period_us, unsigned words,
                                  bool bounded, bool extended_single_word, uint32_t cpu_hz, uint32_t word_cycles)
 {

@@ -44,6 +44,11 @@ probex_status_t arm_dap_apv2_word(const arm_dap_apv2_window_t *window, uint32_t 
                                   uint32_t *value, bool write);
 probex_status_t arm_dap_apv2_close(arm_dap_apv2_window_t *window);
 
+/** Configure a fixed DRW or banked BD0..BD3 window for timed SWD reads. */
+probex_status_t arm_dap_sample_apv2_begin(arm_dap_apv2_window_t *window, uint32_t hz,
+                                         uint64_t base, uint32_t address, bool banked);
+probex_status_t arm_dap_sample_apv2_end(arm_dap_apv2_window_t *window, uint32_t base);
+
 /** Extended MEM-AP access with an architecture selector and byte address. */
 typedef struct arm_dap_extended_mem {
     uint64_t ap;

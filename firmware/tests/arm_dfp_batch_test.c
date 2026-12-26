@@ -834,6 +834,40 @@ static void check_full_window(void)
     s_full_window = false;
 }
 
+static void check_apv2_paced_window(void)
+{
+    /* Exact wire order. In particular, the last AP write must target CSW,
+     * never BD0, even for an AP with nonzero SELECT1. */
+    const mem_step_t setup[] = {
+        {8U, 0U}, {2U, 0x2ba03477U}, {8U, 1U}, {2U, 48U}, {8U, 5U}, {4U, 0x1234U},
+        {8U, 0x98765df0U}, {6U, 0U}, {15U, 0U}, {14U, 0x24770011U},
+        {7U, 0U}, {14U, 2U}, {6U, 0U}, {8U, 0x98765d00U},
+        {3U, 0U}, {14U, 0xc2000052U}, {6U, 0U}, {1U, 0xc2000042U},
+        {3U, 0U}, {14U, 0xc2000042U}, {6U, 0U}, {9U, 0U},
+    };
+    const mem_step_t restore[] = {
+        {8U, 0x98765d00U}, {1U, 0xc2000052U}, {14U, 0U}, {6U, 0U},
+    };
+    for (unsigned banked = 0U; banked < 2U; ++banked) {
+        mem_step_t steps[32];
+        memcpy(steps, setup, sizeof(setup));
+        unsigned count = sizeof(setup) / sizeof(*setup);
+        steps[count++] = (mem_step_t){5U, banked ? 0xfffffff0U : 0xfffffffcU};
+        if (banked)
+            steps[count++] = (mem_step_t){8U, 0x98765d10U};
+        memcpy(steps + count, restore, sizeof(restore));
+        reset_wire();
+        set_mem_steps(steps, count + sizeof(restore) / sizeof(*restore));
+        arm_dap_apv2_window_t window;
+        const uint64_t base = UINT64_C(0x123498765000);
+        assert(arm_dap_sample_apv2_begin(&window, 100000U, base, banked ? 0xfffffff4U : 0xfffffffcU,
+                                         banked) == PROBER_STATUS_OK);
+        assert(s_mem_step == count && s_bus_open);
+        assert(arm_dap_sample_apv2_end(&window, (uint32_t)base) == PROBER_STATUS_OK);
+        assert(s_mem_step == s_mem_steps_count && !s_bus_open);
+    }
+}
+
 static void check_apv2_read(void)
 {
     /* 48-bit SELECT1, protected CSW, 64-bit TAR and three TAR windows. */
@@ -1254,6 +1288,7 @@ int main(void)
     check_bidirectional_batch();
     check_full_window();
     check_apv2_read();
+    check_apv2_paced_window();
     check_write_window();
     reset_wire();
     const probex_session_t session = {.hello_complete = true, .host_max_rx_body = 256U};

@@ -22,6 +22,9 @@ typedef struct {
     uint8_t write;
 } probex_paced_slots_t;
 
+/** Whole microseconds per word in a prepared Arm window, or zero if unsupported. */
+unsigned probex_paced_window_tick(uint32_t clock_hz, unsigned period_us, unsigned words);
+
 /** Select the paced profile from the qualified cadence and backend bound.
  * @param[in] clock_hz Debug wire frequency.
  * @param[in] period_us Microseconds per complete group.

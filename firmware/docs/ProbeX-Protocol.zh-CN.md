@@ -855,6 +855,8 @@ Armv8-M 读取 FUNCTION 会清除 MATCHED。分配时检查后继槽是否反向
 | `0x08` SEGGER RTT | `control_addr:u32, clock_hz:u32, limit:u16, ap:u8, flags:u8`（bit 7=下行、bits 3:0=通道），下行附 `limit` B | `confirmed:u16, reserved:u16(0), peer_offset:u32, next_host_offset:u32`，上行附 `confirmed` B | 上下行单帧 `1–8,168 B`；缓存已验证的控制块布局，提交偏移前复核描述符不变量与 owner 偏移；`confirmed=0` 表示空/满 |
 | `0x0F` 严格周期采样 | `clock_hz:u32, ap:u8, samples:u16 (0–65535), period_us:u32 (1–250000), samples_per_frame:u16 (0=自动)` + `1–16` × `[addr:u32, bytes:u16]` | 流式帧：`timer_hz:u32, sample_bytes:u16, first_index:u16, count:u16, reserved:u16(0), deadline_origin:u64` + `count` × `[timestamp:u64 + 数据]` | 相位容差 ≤ 5%；超期 `TIMEOUT` 可附 `issued:u16, reason:u16 (1=未触发, 2=积压, 3=超容差, 4=单时隙超期), lateness_cycles:u32`；槽耗尽以 `OVERFLOW` 终止 |
 
+HSLink Pro 和 akaLink Lite 的 SWD APv2 采样请求长 27 字节。设置 `ap=0`，仅指定一个区域，在末尾追加小端 `u64` 格式的 MEM-AP 组件基址，要求 4 KiB 对齐且小于 2^52。DPv3 需已上电并关闭溢出检测。区域长度为 4、8、12 或 16 字节，须位于同一 16 字节对齐窗口内。组周期除以字数必须为整数微秒，20 MHz 下每字至少 6 µs，30 MHz 下每字至少 5 µs。四字每通道 25 kS/s 对应组周期 40 µs，每隔 10 µs 顺序读一个字。时间戳标记组内首次读取。连续采样沿用下文的停止和回绕规则，采样期间不支持并发 RTT。旧固件会拒绝此请求长度。
+
 HSLink Pro FGPIO 上的 Arm `0x0F` 和 RISC-V 定时采样按会话互斥使用 GPTMR0 通道 0。固定地址的 4 B 采样在 20 MHz SWD 下按每拍 6 µs 使用定时器，在 30 MHz SWD 下按每拍 5 µs 使用定时器。单段连续 8、12 或 16 B 若完全位于同一个 16 字节对齐的 MEM-AP 窗口内，每组分别使用连续两、三或四拍。每拍提交一次有界的 4 B posted read，下一拍取回结果。完整采样组按地址顺序拼接，时间戳取第一字的采样时刻。最后一字由前台取回，USB 也由前台提交。常规采样在前台执行 SWD 读取。
 
 ProbeX Lite／HSLink Pro FGPIO 在已连接的 Arm JTAG 上也支持 `0x0F`。时钟须与建链一致，DAP 靠近 TDO，允许其后有一个 BYPASS TAP。单段 4、8、12 或 16 B 必须落在同一 16 B 对齐窗口内，多字使用 MEM-AP BD0–BD3。组周期除以字数须为整数微秒，30 MHz 下每字至少 5 µs，20 MHz 下至少 6 µs。每组时间戳对应首字，各字依次采样。支持有限组数及 `samples=0` 持续流，停止和回绕规则同下，采样期间不支持 RTT。旧固件可返回 `UNAVAILABLE`。
