@@ -23,7 +23,7 @@ typedef struct {
     };
 } block_t;
 
-/* Reuse all 16 block slots for single-word captures (32 KiB SRAM). */
+/* Single-word captures use one block per slot. Multi-lane vectors use four. */
 static block_t blocks[stream_blocks];
 static unsigned queue_depth;
 

@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-Raspberry Pi Pico 1 (RP2040, dual Cortex-M0+ @ 125 MHz, 264 KiB SRAM) brings ProbeX to USB Full Speed with standalone drag-and-drop UF2 flashing. All six ProbeX debug transports—Arm SWD / JTAG, RISC-V JTAG / cJTAG (OScan1), and WCH SDI / RVSWD—run up to 25 MHz, with Core 1 hardware-paced `0x10` live streaming over USB FS.
+Raspberry Pi Pico 1 (RP2040, dual Cortex-M0+ @ 125 MHz, 264 KiB SRAM) brings ProbeX to USB Full Speed with standalone drag-and-drop UF2 flashing. Arm SWD / JTAG, RISC-V JTAG / cJTAG (OScan1) and WCH RVSWD support up to 25 MHz. WCH SDI supports up to 10 MHz. Core 1 handles hardware-paced `0x10` live streaming over USB FS.
 
 ## Flashing
 

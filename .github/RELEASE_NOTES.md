@@ -1,5 +1,13 @@
 ## 固件选择与升级 · Firmware guide
 
+### Raspberry Pi Pico 1 (RP2040) · USB Full Speed
+
+下载 **`ProbeX-Pico1-RP2040.uf2`** 和 **`ProbeX-Pico1-RP2040.uf2.sha256`**。校验通过后，按住 BOOTSEL 接入 USB，松开按键，把 UF2 复制到 `RPI-RP2` 盘。仅支持 3.3 V 逻辑电平。
+
+Verify the Pico 1 image with `sha256sum -c ProbeX-Pico1-RP2040.uf2.sha256`. Hold BOOTSEL while connecting USB, release it and copy the UF2 to the `RPI-RP2` drive. Use 3.3 V logic only.
+
+[接线与时钟档位](@SOURCE@/firmware/ports/rp2040/README.zh-CN.md) · [Pinout and clock rates](@SOURCE@/firmware/ports/rp2040/README.md)
+
 ### Raspberry Pi Pico 2 (RP2350) · USB Full Speed
 
 下载 **`ProbeX-Pico2-RP2350.uf2`** 和 **`ProbeX-Pico2-RP2350.uf2.sha256`**。按住 BOOTSEL 接入 USB，松开按键后把 UF2 拖到启动盘。调试 3.3 V 的 STM32 时，GP3 接 SWDIO，GP4 接 SWCLK，两块板共地。

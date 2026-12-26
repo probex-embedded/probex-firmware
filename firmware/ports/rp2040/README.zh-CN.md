@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-Raspberry Pi Pico 1（RP2040，双核 Cortex-M0+ @ 125 MHz，264 KiB SRAM）可直接刷入独立 UF2 固件作为 ProbeX USB 全速调试器使用，支持全部六种调试传输——Arm SWD / JTAG、RISC-V JTAG / cJTAG（OScan1）、WCH 单线 SDI / 双线 RVSWD（最高 25 MHz），以及 Core 1 硬件节拍 `0x10` 实时采样。
+Raspberry Pi Pico 1（RP2040，双核 Cortex-M0+ @ 125 MHz，264 KiB SRAM）可直接刷入独立 UF2 固件作为 ProbeX USB 全速调试器使用，支持全部六种调试传输。Arm SWD / JTAG、RISC-V JTAG / cJTAG（OScan1）和 WCH 双线 RVSWD 最高支持 25 MHz，WCH 单线 SDI 最高支持 10 MHz。Core 1 负责硬件定时的 `0x10` 实时采样。
 
 ## 刷入固件
 
