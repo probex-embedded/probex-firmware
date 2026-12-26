@@ -51,6 +51,7 @@ ProbeX 把这些能力集成到一台探针上，通过一根 USB 线连接上�
 | **ProbeX OB**（`HPM5100EVKRevB`） | RISC-V JTAG / cJTAG、UART | 板载调试器，TinyUF2 |
 | **akaLink Lite** | 六种调试接口、nRESET、UART | UART 与 TDI/TDO 共用引脚，TinyUF2 |
 | [**Raspberry Pi Pico 2 (RP2350)**](firmware/ports/rp2350/README.md) | Arm SWD / JTAG、RISC-V JTAG / cJTAG、WCH SDI / RVSWD | 固定 3.3 V，nRESET、UART0，USB 全速 · BOOTSEL，独立 UF2 |
+| [**Raspberry Pi Pico 1 (RP2040)**](firmware/ports/rp2040/README.zh-CN.md) | Arm SWD / JTAG、RISC-V JTAG / cJTAG、WCH SDI（10 MHz）/ RVSWD（25 MHz） | 固定 3.3 V，nRESET、UART0，USB 全速 · BOOTSEL，独立 UF2 |
 | [**AGM AG32（`AG32VF303` / `VF407` / `VH407`）**](firmware/ports/ag32/README.zh-CN.md) | Arm SWD / JTAG、RISC-V JTAG、WCH SDI / RVSWD | 固定 3.3 V，nRESET、UART0、I2C0，USB 全速 · 片上 2K-LUT FPGA（支持 0-LUT GPIO 自动降级），`L100`/`L48`/`Q32` 单文件 `.bin` |
 
 ## 用 Pico 2 做调试器
@@ -80,6 +81,7 @@ AG32（`AG32VF303` / `AG32VF407` / `AG32VH407`，同为 `AGRV2K` die）将单核
 在 [Build firmware](https://github.com/probex-embedded/probex-firmware/actions/workflows/firmware.yml) 里选择分支，点击 **Run workflow**。构建完成后，在 **Artifacts** 里按板型下载，解压后运行 `sha256sum -c *.sha256`。
 
 - **Pico 2** 选 `ProbeX-Pico2-RP2350`，里面是可直接刷写的 UF2 和校验文件。
+- **Pico 1** 选 `ProbeX-Pico1-RP2040`，里面是独立的 RP2040 UF2 和校验文件，详见 [Pico 1 移植指南](firmware/ports/rp2040/README.zh-CN.md)（[English](firmware/ports/rp2040/README.md)）。
 - **AG32（Linux + Windows 双平台 CI）** 选 `ProbeX-AG32-*`，在 `ubuntu-24.04` 与 `windows-latest` 上同步构建 `l100`、`l48`、`q32`（FPGA 模式）与 `l100`（`gpio-allpins` 0-LUT 模式）并校验 `<= 256 KiB` Flash、`<= 12 KiB` ITIM 与 `.text.sram` 映射。
 - **HPM53xx** 选 `ProbeX-HPM53xx-…-images`，镜像包内有 7 个应用镜像、4 个引导程序和逐文件校验清单。
 

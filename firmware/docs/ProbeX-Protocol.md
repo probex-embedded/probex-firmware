@@ -106,7 +106,7 @@ The probe enumerates as a USB 2.1 composite device (IAD `0xEF/0x02/0x01`, VID `0
 - **Pipelining Depth**: Query `Control 0x05 (GET_LIMITS)` (`max_in_flight = 1` on IN, `recommended_queue_depth = 2` for outstanding host requests). Concurrent requests must carry distinct non-zero `tag` values.
 - **Multi-Frame Bulk IN Coalescing**:
   - *Optional OScan1 reply pairing*: A host able to consume multiple independently framed replies from one Bulk IN may request `HELLO.options & 0x01`. Only the echoed bit enables pairing. For consecutive complete OScan1 EXECUTEs (tunnel `0x05`, opcode `0x02`, 1–256 cycles) in one OUT, the probe may append a second reply to the first, without padding. Each frame carries its own header, tag, length and status. Advance by `8 + body_length` bytes. The probe never waits for a second request. Hosts must also accept individual replies, including at slow clocks. This option does not change stream framing.
-  - *High-rate Arm sample streams (`Arm 0x10`)*: On dual-core Full-Speed probes (e.g., Pico 2 RP2350), `Arm 0x10` encoding 4 at ≥ 250 kS/s may coalesce up to 5 independently framed `STREAM` blocks into one Bulk IN transfer. Always advance by `8 + payload_length` rather than assuming one frame per USB transfer.
+  - *High-rate Arm sample streams (`Arm 0x10`)*: On dual-core Full-Speed probes (e.g., Pico 1 and Pico 2), `Arm 0x10` encoding 4 at ≥ 250 kS/s may coalesce up to 5 independently framed `STREAM` blocks into one Bulk IN transfer. Always advance by `8 + payload_length` rather than assuming one frame per USB transfer.
 - **EP0 Protection**: The USB stack validates `SET_CONFIGURATION` direction, value, index, and length; malformed requests return EP0 STALL without tearing down an active debug session.
 
 ![USB packets and ProbeX application frame boundaries](figures/usb-packets-en.svg)
@@ -501,7 +501,7 @@ JTAG and cJTAG use the standard DTM path; WCH SDI and RVSWD automatically enable
 | `0x3C` | `STOP_SNAPSHOT` | `depth:u8, count:u8` + `count` × `(start:u32, end:u32)` + [guard + DM_WALK] | `cause:u8, pairs:u8, regs[8]:u32` + `pairs` × `(s0:u32, ra:u32)` + [DM_WALK] |
 | `0x3D` | `DM_WALK` | `DM_READV` + `budget:u16, nr:u8, np:u8` + `nr × 8 B` + `np × 20 B` | Root values and bounded indirect read trace, Section 6.2 |
 | `0x3E` | `WAIT_STOP_SNAPSHOT` | `limit:u8` + `STOP_SNAPSHOT` | `hart:u32, dmstatus:u32, flags:u8, polls:u8, capture_status:u8` + snapshot on successful capture |
-| `0x3F` / `0x40` | `RVSWD_BATCH` / `SDI_BATCH` | `dmi_addr:u8 (0–127), op:u8 (0=read, 1=write), count:u16[, data:u32[count]]` | `completed:u16[, data:u32[completed]]` (WCH PIO builds such as Pico 2 only; repeats fixed-register DMI R/W on matching WCH transport, preserving `completed` on partial error; write invalidates cached DM state) |
+| `0x3F` / `0x40` | `RVSWD_BATCH` / `SDI_BATCH` | `dmi_addr:u8 (0–127), op:u8 (0=read, 1=write), count:u16[, data:u32[count]]` | `completed:u16[, data:u32[completed]]` (WCH PIO builds including Pico 1 and Pico 2; repeats fixed-register DMI R/W on matching WCH transport, preserving `completed` on partial error; write invalidates cached DM state) |
 
 ### 6.2 Interface Discovery (`0x01`) & 128-bit Capability Mask
 
@@ -718,7 +718,7 @@ WCH hosts check the interface bits for native transactions and stop capture (bit
 | `0x0D` | `SWJ_PINS` | Empty to query; 8 B to drive & sample | Direct SWJ / nRESET pin control (Section 7.3) |
 | `0x0E` | `NATIVE_DEBUG` | `action=0` (1 B) or 16 B header + payload | Cortex-M native run-control, FPB breakpoints & DWT watchpoints (Section 7.4) |
 | `0x0F` | `STRICT_DUMP` | 13 B header + `1–16` × `[addr:u32, bytes:u16]` | Strict-deadline paced streaming capture (Section 7.5) |
-| `0x10` | `SAMPLE_STREAM` | ≥ 14 B: `clock_hz:u32, ap:u8, address:u32, count:u32, encoding:u8` + encoding args | Dual-core high-rate Arm sample stream (`PROBEX_ARM_WORKER` builds such as Pico 2); emits `STREAM` blocks + terminal counters (12 B body for encodings 0–2, 28 B for encodings ≥ 3) (see [ports/rp2350/README.md](../ports/rp2350/README.md)) |
+| `0x10` | `SAMPLE_STREAM` | ≥ 14 B: `clock_hz:u32, ap:u8, address:u32, count:u32, encoding:u8` + encoding args | Dual-core high-rate Arm sample stream (`PROBEX_ARM_WORKER` builds on Pico 1 and Pico 2); emits `STREAM` blocks + terminal counters (12 B body for encodings 0–2, 28 B for encodings ≥ 3) (see [ports/rp2350/README.md](../ports/rp2350/README.md)) |
 
 ### 7.2 Cortex-M Core Register Batch (`0x09`)
 
@@ -943,6 +943,11 @@ The following **12 sub-MHz steps** map in order to `freq_bitmap` `bits 101–112
 | WCH SDI (HSLink Pro / akaLink Lite) | 1, 2, 5, 6, 9 | 7 (100 and 500 kHz below 1 MHz) |
 | WCH RVSWD (FGPIO reference EVK boards) | 1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 15, 18, 20, 24 | 26 |
 | WCH RVSWD (HSLink Pro / akaLink Lite) | 1, 2, 5, 10, 15, 20 | 8 (100 and 500 kHz below 1 MHz) |
+| JTAG, Arm JTAG, cJTAG, Arm SWD (Pico 1) | 1–12, 15, 20, 25 | 17 (including 100 and 500 kHz) |
+| WCH SDI (Pico 1) | 1–10 | 22 |
+| WCH RVSWD (Pico 1) | 1–6, 8, 9, 10, 12, 15, 18, 20, 25 | 26 |
+
+Query `Control 0x20` for per-link clock bitmaps and `Control 0x2A` for native actions. The default dual-core Pico 1 build uses 25 MHz for `Arm 0x10`. See the [Pico 1 port guide](../ports/rp2040/README.md).
 
 HSLink Pro and akaLink Lite with FGPIO use 100 kHz, 500 kHz, 1 MHz, 2 MHz, 5 MHz, 10 MHz, 15 MHz, 20 MHz and 30 MHz for four-wire JTAG and Arm JTAG. akaLink Lite also supports 3, 4, 8, 12 and 18 MHz on both interfaces (14 steps total).
 
@@ -1021,6 +1026,7 @@ Hosts should always discover capabilities dynamically via `GET_FIRMWARE_INFO`, `
 | **ProbeX Lite (akaLink Lite)** | `6` | `flash_uf2` (TinyUF2) / `flash_xip` | All 6 + `nRESET` | UART2 shared with TDI/TDO | SN74LVC1T45 level shifting to VTref (1.7–5.0 V), sensing and loss detection | Blue and yellow LEDs | — |
 | **HPM5E00EVK (Ethernet + USB)** | `7` | `flash_xip` | 4-wire JTAG (PLB up to 50 MHz; dual USB `PXETH-` + TCP `:7799`) | None (onboard FT2232 separate) | Fixed 3.3 V (no VTref sense/level shift) | Unsupported | SPI `0x11` (inst 0) |
 | **ESP32-C6 Wi-Fi (`probex-firmware-esp`)** | `16` | ESP-IDF | All 6 (JTAG/SWD ≤ 20 MHz, cJTAG/WCH ≤ 10 MHz; TCP `:7799`, max payload `4,092 B`) | Native USB Serial/JTAG console | Fixed 3.3 V | Unsupported | SPI `0x11` (`x1`/`x2`), private GPIO/Reset `0x80` |
+| **ProbeX Pico 1 (RP2040)** | `8` | RP2040 BOOTSEL UF2 (`PXP1-`) | All 6 + `nRESET` (PIO up to 25 MHz; USB FS; `Arm 0x10`, `RISC-V 0x3F/0x40`) | UART0 (`GP0/GP1`) | Fixed 3.3 V (no VTref sense) | Unsupported | — |
 | **ProbeX Pico 2 (RP2350)** | `7` | RP2350 BOOTSEL UF2 (`PXP2-`) | All 6 + `nRESET` (PIO up to 30 MHz; USB FS; `Arm 0x10`, `RISC-V 0x3F/0x40`) | UART0 (`GP0/GP1`) | Fixed 3.3 V (no VTref sense) | Unsupported | — |
 
 HPM5E00EVK and Pico 2 both report profile ID `7` in their respective firmware builds. Use the USB product identity and reported capabilities to distinguish them.
