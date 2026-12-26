@@ -50,6 +50,7 @@ ProbeX 把这些能力集成到一台探针上，通过一根 USB 线连接上�
 | **HPM5300EVK** | 六种调试接口、SPI、GPIO、UART | 固定 3.3 V，TinyUF2 或 XIP |
 | **ProbeX OB**（`HPM5100EVKRevB`） | RISC-V JTAG / cJTAG、UART | 板载调试器，TinyUF2 |
 | **akaLink Lite** | 六种调试接口、nRESET、UART | UART 与 TDI/TDO 共用引脚，TinyUF2 |
+| **akaLink Pro A.0** | 同 Lite，增加 nTRST 和独立日志串口 | 共用 Lite 的引导和应用，应用开启 J103.19 的 5 V |
 | [**Raspberry Pi Pico 2 (RP2350)**](firmware/ports/rp2350/README.md) | Arm SWD / JTAG、RISC-V JTAG / cJTAG、WCH SDI / RVSWD | 固定 3.3 V，nRESET、UART0，USB 全速 · BOOTSEL，独立 UF2 |
 | [**Raspberry Pi Pico 1 (RP2040)**](firmware/ports/rp2040/README.zh-CN.md) | Arm SWD / JTAG、RISC-V JTAG / cJTAG、WCH SDI（10 MHz）/ RVSWD（25 MHz） | 固定 3.3 V，nRESET、UART0，USB 全速 · BOOTSEL，独立 UF2 |
 | [**AGM AG32（`AG32VF303` / `VF407` / `VH407`）**](firmware/ports/ag32/README.zh-CN.md) | Arm SWD / JTAG、RISC-V JTAG、WCH SDI / RVSWD | 固定 3.3 V，nRESET、UART0、I2C0，USB 全速 · 片上 2K-LUT FPGA（支持 0-LUT GPIO 自动降级），`L100`/`L48`/`Q32` 单文件 `.bin` |

@@ -5,6 +5,7 @@ set(probex_uf2_family 0x0A4D5048)
 
 # Flash offsets used by the current TinyUF2 and CherryUF2 loaders.
 set(probex_uf2_offset_akalink_lite 0x20000)
+set(probex_uf2_capacity_akalink_lite 0xDE000) # preserve the last 8 KiB on both boards
 set(probex_uf2_offset_probex_ob 0x20000)
 set(probex_uf2_offset_hslink_pro 0x20000)
 set(probex_uf2_offset_hpm5301evklite 0x20000)

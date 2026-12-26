@@ -27,6 +27,9 @@ set(CONFIG_USB_DEVICE_HID 1)
 
 find_package(hpm-sdk REQUIRED HINTS $ENV{HPM_SDK_BASE})
 project(${APP_NAME})
+if(UF2_BOOT_BOARD STREQUAL "akalink_lite" AND CUSTOM_TARGET_TRIPLET STREQUAL "riscv64-zephyr-elf" AND TOOLCHAIN_VARIANT STREQUAL "gcc")
+    sdk_ld_options(--specs=nosys.specs)
+endif()
 
 set(tinyuf2 "${HPM_SDK_BASE}/samples/tinyuf2/src")
 # The SDK exports CURRENT.UF2 by comparing an XIP address to the partition
@@ -72,13 +75,17 @@ sdk_app_src(
     "${msc_source}"
     "${tinyuf2}/usb_descriptors.c"
     main.c
-    flash_guard.c
     "${board_port}/port.c"
 )
 target_compile_definitions(app PRIVATE "UF2_BOOT_APP_OFFSET=${uf2_app_offset}"
     "UF2_BOOT_FLASH_BASE=${probex_uf2_flash_base}" "UF2_BOOT_FAMILY=${probex_uf2_family}")
 if(UF2_BOOT_BOARD STREQUAL "akalink_lite")
-    sdk_ld_options(-Wl,--wrap=uf2_board_init -Wl,--wrap=printf)
+    target_compile_definitions(app PRIVATE UF2_AKALINK_CAPACITY=${probex_uf2_capacity_akalink_lite})
+    sdk_app_src("${board_port}/update.c")
+    sdk_ld_options(-Wl,--wrap=uf2_board_init -Wl,--wrap=printf
+                    -Wl,--wrap=uf2_board_flash_init -Wl,--wrap=uf2_board_flash_read)
+else()
+    sdk_app_src(flash_guard.c)
 endif()
 target_compile_options(app PRIVATE "-include${board_port}/config.h")
 sdk_ld_options(-Wl,--wrap=uf2_write_block)

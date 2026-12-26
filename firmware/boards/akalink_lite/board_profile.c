@@ -14,7 +14,7 @@
 #include "hpm_interrupt.h"
 #include "hpm_uart_clock.h"
 
-static const probex_board_info_t s_board_info = {
+static probex_board_info_t s_board_info = {
     .cpu_clock_hz = PROBER_BOARD_CPU_CLOCK_HZ,
     .jtag_max_clock_hz = PROBER_BOARD_JTAG_MAX_CLOCK_HZ,
     .arm_jtag_max_clock_hz = HSLINK_JTAG_MAX_HZ,
@@ -28,7 +28,7 @@ static const probex_board_info_t s_board_info = {
     .arm_jtag_clock_bitmap_word1 = 0U,
     .arm_jtag_clock_bitmap_word2 = 0U,
     .arm_jtag_clock_bitmap_word3 = HSLINK_JTAG_SUB_MHZ_BITMAP_WORD3,
-    /* J103.1 powers the target side directly. Auto is read-only. */
+    /* The translator rail follows J103.1. Auto is read-only. */
     .vtref_default_preset = PROBEX_VOLTAGE_AUTO,
     .vtref_preset_mask = (1U << PROBEX_VOLTAGE_AUTO),
     .vtref_min_mv = AKALINK_VTREF_MIN_MV,
@@ -42,7 +42,6 @@ static const probex_board_info_t s_board_info = {
     .vtref_config_supported = false,
     .target_reset_supported = true,
     .target_reset_owns_all_debug_pins = false,
-    .jtag_trst_supported = false,
     .cjtag_supported = PROBEX_ENABLE_CJTAG != 0,
     .wch_transports_supported = true,
     .swd_burst_irq_safe = true,
@@ -52,8 +51,7 @@ static const probex_board_info_t s_board_info = {
     .paced_stream = &hslink_paced_stream,
 };
 
-static const probex_board_jtag_t s_jtag = {
-    .pad_group_name = PROBER_BOARD_JTAG_PAD_GROUP_NAME,
+static probex_board_jtag_t s_jtag = {
     .gpio_controller_name = PROBER_JTAG_GPIO_CTRL_NAME,
     .gpio = PROBER_JTAG_GPIO_CTRL,
     .tck = {
@@ -86,12 +84,9 @@ static const probex_board_jtag_t s_jtag = {
     },
     .trst = {
         .soc_pad_name = PROBER_JTAG_TRST_PAD_NAME,
-        .native_signal_name = PROBER_JTAG_TRST_NATIVE_SIGNAL_NAME,
         .gpio_port = PROBER_JTAG_TRST_PORT,
         .gpio_pin = PROBER_JTAG_TRST_PIN,
-        .direction = PROBER_BOARD_PIN_RESERVED,
     },
-    .trst_implemented = false,
     .requires_external_isolation = PROBER_BOARD_JTAG_REQUIRES_ISOLATION != 0,
 };
 
@@ -152,7 +147,12 @@ void probex_board_init(void)
     sysctl_config_cpu0_domain_clock(HPM_SYSCTL, clock_source_pll0_clk0, 2U, 2U);
     clock_update_core_clock();
     board_init_pmp();
-    akalink_io_init();
+    akalink_io_init(&s_board_info);
+    const bool pro = s_board_info.jtag_trst_supported;
+    s_jtag.pad_group_name = pro ? "akaLink Pro target GPIO" : "akaLink Lite target GPIO";
+    s_jtag.trst.native_signal_name = pro ? "O_JTRST" : "JTRST(NC)";
+    s_jtag.trst.direction = pro ? PROBER_BOARD_PIN_OUTPUT : PROBER_BOARD_PIN_RESERVED;
+    s_jtag.trst_implemented = pro;
 }
 
 bool probex_board_poll(bool cdc_open)
@@ -190,6 +190,9 @@ probex_status_t probex_board_set_voltage_preset(probex_voltage_preset_t preset, 
     return akalink_io_set_voltage_preset(preset, reconnect);
 }
 
+#ifdef PROBEX_CDC_LOG_RX
+PROBER_DEBUG_RAMFUNC
+#endif
 bool probex_board_voltage_matched_for_debug(void)
 {
     return akalink_io_voltage_matched();

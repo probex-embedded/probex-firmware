@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "board_hal.h"
 #include "probex_memory.h"
 #include "probex_pal.h"
 #include "probex_usb.h"
@@ -54,8 +55,6 @@
 #ifndef PROBER_USB_CDC_INTERFACE_NAME
 #define PROBER_USB_CDC_INTERFACE_NAME    "ProbeX Target UART"
 #endif
-#define PROBER_USB_INTERFACE_NUM  3U
-#define PROBER_USB_CONFIG_SIZE    (9U + 9U + 7U + 7U + CDC_ACM_DESCRIPTOR_LEN)
 #define PROBER_USB_PACKET_SIZE_HS 512U
 #define PROBER_USB_PACKET_SIZE_FS 64U
 
@@ -85,45 +84,42 @@ static const uint8_t s_device_descriptor_template[] = {
 };
 USB_NOCACHE_RAM_SECTION USB_MEM_ALIGNX static uint8_t s_device_descriptor[sizeof(s_device_descriptor_template)];
 
-static const uint8_t s_config_descriptor_hs[] = {
-    USB_CONFIG_DESCRIPTOR_INIT(PROBER_USB_CONFIG_SIZE, PROBER_USB_INTERFACE_NUM, 0x01, USB_CONFIG_BUS_POWERED, PROBER_USB_MAX_POWER_MA),
-    USB_INTERFACE_DESCRIPTOR_INIT(0x00, 0x00, 0x02, 0xFF, 0x00, 0x00, 0x04),
-    USB_ENDPOINT_DESCRIPTOR_INIT(PROBER_USB_VENDOR_OUT_EP, USB_ENDPOINT_TYPE_BULK, PROBER_USB_PACKET_SIZE_HS, 0x00),
-    USB_ENDPOINT_DESCRIPTOR_INIT(PROBER_USB_VENDOR_IN_EP, USB_ENDPOINT_TYPE_BULK, PROBER_USB_PACKET_SIZE_HS, 0x00),
-    CDC_ACM_DESCRIPTOR_INIT(0x01, PROBER_USB_CDC_INT_EP, PROBER_USB_CDC_OUT_EP, PROBER_USB_CDC_IN_EP, PROBER_USB_PACKET_SIZE_HS, 0x05),
-};
+#define CONFIG_BODY(mps) \
+    USB_INTERFACE_DESCRIPTOR_INIT(0x00, 0x00, 0x02, 0xFF, 0x00, 0x00, 0x04), \
+    USB_ENDPOINT_DESCRIPTOR_INIT(PROBER_USB_VENDOR_OUT_EP, USB_ENDPOINT_TYPE_BULK, mps, 0x00), \
+    USB_ENDPOINT_DESCRIPTOR_INIT(PROBER_USB_VENDOR_IN_EP, USB_ENDPOINT_TYPE_BULK, mps, 0x00), \
+    CDC_ACM_DESCRIPTOR_INIT(0x01, PROBER_USB_CDC_INT_EP, PROBER_USB_CDC_OUT_EP, PROBER_USB_CDC_IN_EP, mps, 0x05)
+#define LOG_CDC(mps) \
+    CDC_ACM_DESCRIPTOR_INIT(PROBER_USB_LOG_CONTROL, PROBER_USB_LOG_INT_EP, PROBER_USB_LOG_OUT_EP, PROBER_USB_LOG_IN_EP, mps, 0x06)
+#define CONFIG_HEADER(init, ports) \
+    init(32U + (ports) * CDC_ACM_DESCRIPTOR_LEN, 1U + 2U * (ports), 0x01, USB_CONFIG_BUS_POWERED, PROBER_USB_MAX_POWER_MA)
 
-static const uint8_t s_config_descriptor_fs[] = {
-    USB_CONFIG_DESCRIPTOR_INIT(PROBER_USB_CONFIG_SIZE, PROBER_USB_INTERFACE_NUM, 0x01, USB_CONFIG_BUS_POWERED, PROBER_USB_MAX_POWER_MA),
-    USB_INTERFACE_DESCRIPTOR_INIT(0x00, 0x00, 0x02, 0xFF, 0x00, 0x00, 0x04),
-    USB_ENDPOINT_DESCRIPTOR_INIT(PROBER_USB_VENDOR_OUT_EP, USB_ENDPOINT_TYPE_BULK, PROBER_USB_PACKET_SIZE_FS, 0x00),
-    USB_ENDPOINT_DESCRIPTOR_INIT(PROBER_USB_VENDOR_IN_EP, USB_ENDPOINT_TYPE_BULK, PROBER_USB_PACKET_SIZE_FS, 0x00),
-    CDC_ACM_DESCRIPTOR_INIT(0x01, PROBER_USB_CDC_INT_EP, PROBER_USB_CDC_OUT_EP, PROBER_USB_CDC_IN_EP, PROBER_USB_PACKET_SIZE_FS, 0x05),
-};
+#ifdef PROBEX_CDC_LOG_RX
+#define LOG_CONFIG(name, init, mps) \
+    static const uint8_t name##_log[] = { CONFIG_HEADER(init, 2), CONFIG_BODY(mps), LOG_CDC(mps) }
+#define SELECT_CONFIG(name) (probex_board_info()->log_uart_supported ? name##_log : name)
+#else
+#define LOG_CONFIG(name, init, mps)
+#define SELECT_CONFIG(name) name
+#endif
+
+#define DEFINE_CONFIG(name, init, mps) \
+    static const uint8_t name[] = { CONFIG_HEADER(init, 1), CONFIG_BODY(mps) }; \
+    LOG_CONFIG(name, init, mps)
+
+DEFINE_CONFIG(s_config_descriptor_hs, USB_CONFIG_DESCRIPTOR_INIT, PROBER_USB_PACKET_SIZE_HS);
+DEFINE_CONFIG(s_config_descriptor_fs, USB_CONFIG_DESCRIPTOR_INIT, PROBER_USB_PACKET_SIZE_FS);
+DEFINE_CONFIG(s_other_speed_descriptor_hs, USB_OTHER_SPEED_CONFIG_DESCRIPTOR_INIT, PROBER_USB_PACKET_SIZE_FS);
+DEFINE_CONFIG(s_other_speed_descriptor_fs, USB_OTHER_SPEED_CONFIG_DESCRIPTOR_INIT, PROBER_USB_PACKET_SIZE_HS);
 
 static const uint8_t s_device_qualifier_descriptor[] = {
     USB_DEVICE_QUALIFIER_DESCRIPTOR_INIT(USB_2_0, 0xEF, 0x02, 0x01, 0x01),
 };
 
-static const uint8_t s_other_speed_descriptor_hs[] = {
-    USB_OTHER_SPEED_CONFIG_DESCRIPTOR_INIT(PROBER_USB_CONFIG_SIZE, PROBER_USB_INTERFACE_NUM, 0x01, USB_CONFIG_BUS_POWERED, PROBER_USB_MAX_POWER_MA),
-    USB_INTERFACE_DESCRIPTOR_INIT(0x00, 0x00, 0x02, 0xFF, 0x00, 0x00, 0x04),
-    USB_ENDPOINT_DESCRIPTOR_INIT(PROBER_USB_VENDOR_OUT_EP, USB_ENDPOINT_TYPE_BULK, PROBER_USB_PACKET_SIZE_FS, 0x00),
-    USB_ENDPOINT_DESCRIPTOR_INIT(PROBER_USB_VENDOR_IN_EP, USB_ENDPOINT_TYPE_BULK, PROBER_USB_PACKET_SIZE_FS, 0x00),
-    CDC_ACM_DESCRIPTOR_INIT(0x01, PROBER_USB_CDC_INT_EP, PROBER_USB_CDC_OUT_EP, PROBER_USB_CDC_IN_EP, PROBER_USB_PACKET_SIZE_FS, 0x05),
-};
-
-static const uint8_t s_other_speed_descriptor_fs[] = {
-    USB_OTHER_SPEED_CONFIG_DESCRIPTOR_INIT(PROBER_USB_CONFIG_SIZE, PROBER_USB_INTERFACE_NUM, 0x01, USB_CONFIG_BUS_POWERED, PROBER_USB_MAX_POWER_MA),
-    USB_INTERFACE_DESCRIPTOR_INIT(0x00, 0x00, 0x02, 0xFF, 0x00, 0x00, 0x04),
-    USB_ENDPOINT_DESCRIPTOR_INIT(PROBER_USB_VENDOR_OUT_EP, USB_ENDPOINT_TYPE_BULK, PROBER_USB_PACKET_SIZE_HS, 0x00),
-    USB_ENDPOINT_DESCRIPTOR_INIT(PROBER_USB_VENDOR_IN_EP, USB_ENDPOINT_TYPE_BULK, PROBER_USB_PACKET_SIZE_HS, 0x00),
-    CDC_ACM_DESCRIPTOR_INIT(0x01, PROBER_USB_CDC_INT_EP, PROBER_USB_CDC_OUT_EP, PROBER_USB_CDC_IN_EP, PROBER_USB_PACKET_SIZE_HS, 0x05),
-};
-
 #define UID_MAX_WORDS 4U
+#define SERIAL_HEX_DIGITS 8U
 static const char s_serial_prefix[] = PROBER_USB_SERIAL_PREFIX;
-USB_NOCACHE_RAM_SECTION USB_MEM_ALIGNX static char s_serial[sizeof(s_serial_prefix) + 8U];
+USB_NOCACHE_RAM_SECTION USB_MEM_ALIGNX static char s_serial[sizeof(s_serial_prefix) + SERIAL_HEX_DIGITS];
 
 static uint32_t serial_crc32(const uint32_t *words, size_t count)
 {
@@ -145,12 +141,21 @@ static bool format_serial_identity(void)
     static const char hex[] = "0123456789ABCDEF";
     uint32_t words[UID_MAX_WORDS];
     const size_t count = probex_pal_read_uid_words(words, UID_MAX_WORDS);
-    char *out = s_serial + sizeof(s_serial_prefix) - 1U;
+    const char *prefix = probex_board_info()->usb_serial_prefix;
+    if (!prefix)
+        prefix = s_serial_prefix;
+    char *out = s_serial;
+    while (*prefix) {
+        if (out == s_serial + sizeof(s_serial) - SERIAL_HEX_DIGITS - 1U)
+            return false;
+        *out++ = *prefix++;
+    }
+    *out = '\0';
     if ((count == 0U) || (count > UID_MAX_WORDS)) {
         return false;
     }
     uint32_t checksum = serial_crc32(words, count);
-    for (unsigned nibble = 0U; nibble < 8U; ++nibble) {
+    for (unsigned nibble = 0U; nibble < SERIAL_HEX_DIGITS; ++nibble) {
         *out++ = hex[checksum >> 28U];
         checksum <<= 4U;
     }
@@ -161,7 +166,6 @@ static bool format_serial_identity(void)
 void probex_usb_init_identity(void)
 {
     probex_memcpy(s_device_descriptor, s_device_descriptor_template, sizeof(s_device_descriptor_template));
-    probex_memcpy(s_serial, s_serial_prefix, sizeof(s_serial_prefix));
     const bool valid = format_serial_identity();
     s_device_descriptor[offsetof(struct usb_device_descriptor, iSerialNumber)] =
         valid ? USB_STRING_SERIAL_INDEX : 0U;
@@ -174,6 +178,9 @@ static const char *const s_string_descriptors[] = {
     s_serial,
     PROBER_USB_VENDOR_INTERFACE_NAME,
     PROBER_USB_CDC_INTERFACE_NAME,
+#ifdef PROBEX_CDC_LOG_RX
+    "ProbeX J103.17 Log RX",
+#endif
 };
 
 static const uint8_t *device_descriptor_callback(uint8_t speed)
@@ -184,7 +191,8 @@ static const uint8_t *device_descriptor_callback(uint8_t speed)
 
 static const uint8_t *config_descriptor_callback(uint8_t speed)
 {
-    return (speed == USB_SPEED_HIGH) ? s_config_descriptor_hs : s_config_descriptor_fs;
+    return (speed == USB_SPEED_HIGH) ? SELECT_CONFIG(s_config_descriptor_hs)
+                                     : SELECT_CONFIG(s_config_descriptor_fs);
 }
 
 static const uint8_t *device_qualifier_descriptor_callback(uint8_t speed)
@@ -195,7 +203,8 @@ static const uint8_t *device_qualifier_descriptor_callback(uint8_t speed)
 
 static const uint8_t *other_speed_descriptor_callback(uint8_t speed)
 {
-    return (speed == USB_SPEED_HIGH) ? s_other_speed_descriptor_hs : s_other_speed_descriptor_fs;
+    return (speed == USB_SPEED_HIGH) ? SELECT_CONFIG(s_other_speed_descriptor_hs)
+                                     : SELECT_CONFIG(s_other_speed_descriptor_fs);
 }
 
 static const char *string_descriptor_callback(uint8_t speed, uint8_t index)
@@ -204,6 +213,12 @@ static const char *string_descriptor_callback(uint8_t speed, uint8_t index)
     if (index >= (sizeof(s_string_descriptors) / sizeof(s_string_descriptors[0]))) {
         return NULL;
     }
+#ifdef PROBEX_CDC_LOG_RX
+    if (index == 6U && !probex_board_info()->log_uart_supported)
+        return NULL;
+#endif
+    if (index == 2U && probex_board_info()->usb_product)
+        return probex_board_info()->usb_product;
     return s_string_descriptors[index];
 }
 

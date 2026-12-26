@@ -52,7 +52,8 @@ def build(target, work, output, jobs, images_only):
     subprocess.run(["cmake", "--build", directory, "--parallel", str(jobs)], check=True)
     if boot:
         image = directory / "output" / f"{board}_bootloader.bin"
-        output.write(image, f"boot/{image.name}")
+        name = "AkaLinkBootloader.bin" if board == "akalink_lite" else image.name
+        output.write(image, f"boot/{name}")
         return
 
     packages = directory / "packages"
@@ -63,7 +64,8 @@ def build(target, work, output, jobs, images_only):
     suffix = ".uf2" if mode == "flash_uf2" else "-xpi0.bin"
     with tarfile.open(archive) as package:
         image, = [m for m in package if m.isfile() and m.name.endswith(suffix)]
-        output.writestr(f"images/{target}{suffix}", package.extractfile(image).read())
+        name = "AkaLink" if board == "akalink_lite" else target
+        output.writestr(f"images/{name}{suffix}", package.extractfile(image).read())
 
 
 def add_licenses(output, targets):

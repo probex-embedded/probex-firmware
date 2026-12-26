@@ -48,7 +48,7 @@
 #endif
 
 /*
- * akaLink Lite target connector J103 is driven through SN74LVC1T45
+ * akaLink target connector J103 is driven through SN74LVC1T45
  * level translators. The A side is fixed at +3V3, the B side follows the
  * target VTref on J103 pin 1.
  *
@@ -59,10 +59,11 @@
  *   pin 9  O_JTCK <- U112 <- PA27 (TCK)
  *   pin 13 O_JTDO -> U113 -> PA09 (TDO, also UART2 RXD)
  *   pin 15 O_SRST <- Q104 <- PA26 (high asserts target reset)
+ * Pro A.0 also routes pin 3 to PA31 (nTRST), pin 17 to PB14 (UART3 RX)
+ * and pin 19 to the switched 5 V supply enabled by PB13.
  * J102 (PA04-PA07, MCU RESETN) is the probe's own programming header and is
  * not the target interface.
  */
-#define PROBER_BOARD_JTAG_PAD_GROUP_NAME         "akaLink Lite target GPIO"
 #define PROBER_BOARD_JTAG_REQUIRES_ISOLATION     0
 #define PROBER_BOARD_JTAG_MAX_CLOCK_HZ           HSLINK_JTAG_MAX_HZ
 #define PROBER_BOARD_CPU_CLOCK_HZ                360000000U
@@ -97,7 +98,6 @@
 
 #define PROBER_JTAG_TRST_PAD                     IOC_PAD_PA31
 #define PROBER_JTAG_TRST_PAD_NAME                "PA31"
-#define PROBER_JTAG_TRST_NATIVE_SIGNAL_NAME      "JTRST(NC)"
 #define PROBER_JTAG_TRST_PORT                    GPIO_DO_GPIOA
 #define PROBER_JTAG_TRST_PIN                     31U
 

@@ -230,7 +230,8 @@ SECTIONS
     .noncacheable (NOLOAD) : {
         . = ALIGN(8);
         KEEP(*(.noncacheable))  /* Legacy sections, kept for backwards compatibility */
-        KEEP(*(.noncacheable.non_init))
+        /* Place the 2 KiB-aligned USB queue heads before smaller buffers. */
+        KEEP(*(SORT_BY_ALIGNMENT(.noncacheable.non_init)))
         KEEP(*(.noncacheable.non_init.*))
         . = ALIGN(8);
         __noncacheable_bss_start__ = .;

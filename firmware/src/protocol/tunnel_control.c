@@ -171,8 +171,9 @@ static probex_status_t handle_get_firmware_info(tunnel_reply_t *reply)
     static const char version[] = PROBER_FIRMWARE_VERSION;
     static const char revision[] = PROBER_FIRMWARE_GIT_SHA;
     static const char build_utc[] = PROBER_FIRMWARE_BUILD_UTC;
+    const probex_board_info_t *board = probex_board_info();
     const uint8_t header[] = {
-        1U, PROBER_FIRMWARE_PROFILE_ID,
+        1U, board->profile_id ? board->profile_id : PROBER_FIRMWARE_PROFILE_ID,
         sizeof(version) - 1U, sizeof(revision) - 1U, sizeof(build_utc) - 1U,
     };
     reply_status(reply, CONTROL_OP_GET_FIRMWARE_INFO, PROBER_STATUS_OK);
@@ -182,7 +183,6 @@ static probex_status_t handle_get_firmware_info(tunnel_reply_t *reply)
     memcpy(data + sizeof(version) - 1U, revision, sizeof(revision) - 1U);
     memcpy(data + sizeof(version) + sizeof(revision) - 2U, build_utc, sizeof(build_utc) - 1U);
     reply->body_length = sizeof(header) + sizeof(version) + sizeof(revision) + sizeof(build_utc) - 3U;
-    const probex_board_info_t *board = probex_board_info();
     const uint32_t hardware = board->hardware_version != NULL ? board->hardware_version() : 0U;
     if (hardware != 0U) {
         reply->body[reply->body_length++] = (uint8_t)(hardware >> 16U);

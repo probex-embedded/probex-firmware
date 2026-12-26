@@ -19,14 +19,14 @@ _Noreturn void probex_board_reset_to_rom_isp(void)
 {
     api_boot_arg_t boot_arg = { .U = 0U };
 
-    /*
-     * Force the ROM into USB-HID ISP independently of the boot straps and of
-     * any valid image in external flash. The ROM API records this request in
-     * its handoff register and initiates a cold reset.
-     */
+    /* Force ROM ISP independently of the boot straps and any valid application. */
     boot_arg.tag = API_BOOT_TAG;
     boot_arg.src = API_BOOT_SRC_ISP;
+#ifdef PROBEX_AKALINK_LITE
+    boot_arg.peripheral = API_BOOT_PERIPH_UART; /* HPM5301 ISP on J101 */
+#else
     boot_arg.peripheral = API_BOOT_PERIPH_USBHID;
+#endif
     boot_arg.index = 0U;
     (void)rom_enter_bootloader(&boot_arg);
 
