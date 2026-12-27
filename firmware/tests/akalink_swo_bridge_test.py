@@ -37,7 +37,8 @@ CDC_CASES = ["dtr-release", "dtr-reset", "disconnect-active", "disconnect-frozen
 class Bridge:
     serial_number = "PXLITE-00000001"
 
-    def __init__(self, process, mode):
+    def __init__(self, process, mode, maximum):
+        self.maximum = maximum
         self.process = process
         self.mode = mode
         self.commands = []
@@ -96,7 +97,9 @@ class Bridge:
             elif opcode == 9 and body:
                 raise AssertionError("Unexpected RESET_SESSION payload")
         elif not status and self.commands[-1] == hil.RATES:
-            if body != struct.pack("<BBBBIII", 1, 6, 1, 0, 10000, 8000000, 8000000):
+            rates = [10000000] if self.maximum == 10000000 else []
+            descriptor = struct.pack("<BBBBIII", 1, 6, 1, len(rates), 10000, self.maximum, 8000000)
+            if body != descriptor + struct.pack(f"<{len(rates)}I", *rates):
                 raise AssertionError(f"Unexpected RATES descriptor: {body.hex()}")
         elif not status:
             reply = hil.Reply(*hil.HEADER.unpack_from(body), body[hil.HEADER.size:])
@@ -113,9 +116,9 @@ class Bridge:
 
 
 @contextmanager
-def engine(executable, mode, profile=6):
+def engine(executable, mode, profile=6, maximum=8000000):
     with subprocess.Popen([executable, mode, str(profile)], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
-        probe = hil.Probe(Bridge(proc, mode))
+        probe = hil.Probe(Bridge(proc, mode, maximum))
         yield probe
         proc.stdin.close()
         if proc.wait(timeout=5) != 0:
@@ -124,7 +127,7 @@ def engine(executable, mode, profile=6):
 
 def capture(probe, mode, output):
     expected_error, commands, count = CASES[mode]
-    args = SimpleNamespace(baud=2000000, output=output, recover=False, min_bytes=8293,
+    args = SimpleNamespace(baud=probe.dev.maximum, output=output, recover=False, min_bytes=8293,
                            require_tail=True, max_idle=None, seconds=None)
     stdout, stderr = StringIO(), StringIO()
     before = len(probe.dev.commands)
@@ -221,7 +224,7 @@ def exercise_cdc(probe, mode):
 def check_rates(probe):
     probe.identify()
     caps = probe.swo(hil.CAPS)
-    if caps.flags != 0x80 or caps.baud != 8000000:
+    if caps.flags != 0x80 or caps.baud != probe.dev.maximum:
         raise AssertionError("Unexpected CAPS")
     # A v1 client ignores the new bit and can START immediately.
     with probe.capture(2000000, caps.capacity) as start:
@@ -229,7 +232,7 @@ def check_rates(probe):
             if state == 2:
                 probe.swo(hil.STOP, start.id)
             before = probe.swo(hil.STATUS, start.id)
-            probe.check_rates(caps, 8000000)
+            probe.check_rates(caps, probe.dev.maximum)
             probe.request(3, 0x11, struct.pack("<BI", 6, 1), expected=2)
             if before.state != state or before.flags or before != probe.swo(hil.STATUS, start.id):
                 raise AssertionError("RATES changed capture state")
@@ -239,13 +242,13 @@ def check_rates(probe):
         raise AssertionError("Unexpected restart")
 
 
-def run_case(executable, mode):
+def run_case(executable, mode, maximum):
     with TemporaryDirectory() as work:
         output = Path(work) / "swo.bin"
         if mode == "profiles":
             check_profiles(executable, output)
             return
-        with engine(executable, mode) as probe:
+        with engine(executable, mode, maximum=maximum) as probe:
             if mode == "rates":
                 with redirect_stdout(StringIO()):
                     check_rates(probe)
@@ -279,7 +282,8 @@ if __name__ == "__main__":
     parser.add_argument("executable", help="host-built C bridge")
     scenarios = [*CASES, "rates", "profiles", "hello-active", *CDC_CASES]
     parser.add_argument("--case", choices=["all", *scenarios], default="normal")
+    parser.add_argument("--maximum", type=int, choices=(8000000, 10000000), default=8000000)
     options = parser.parse_args()
     print("Offline SWO integration (simulated USB endpoints and DMA)", flush=True)
     for scenario in (scenarios if options.case == "all" else [options.case]):
-        run_case(options.executable, scenario)
+        run_case(options.executable, scenario, options.maximum)

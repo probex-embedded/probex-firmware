@@ -18,10 +18,12 @@ static struct {
 } uart;
 #define TARGET_UART (&uart)
 #define UART_OSCR_OSC_GET(n) (n)
+static const unsigned uart_root = 80000000;
+static int clock_offset;
 static unsigned clock_get_frequency(unsigned c)
 {
     assert(c == 1);
-    return 96000000;
+    return uart_root + clock_offset;
 }
 static bool s_dtr, s_uart_tx_dma_active, s_uart_rx_loan_length, s_uart_rx_dma_fault;
 static bool s_uart_rx_discard_pending, s_session_reset_requested, s_uart_dma_polled;
@@ -87,8 +89,8 @@ static int uart_configure(const struct cdc_line_coding *c)
 {
     assert(c->bDataBits == 8);
     baud = c->dwDTERate;
-    uart.OSCR = 16;
-    uart.DLL = 6000000 / baud;
+    uart.OSCR = baud == 10000000 ? 8 : 10;
+    uart.DLL = uart_root / uart.OSCR / baud;
     return 0;
 }
 bool probex_board_swo_rx(bool enable)

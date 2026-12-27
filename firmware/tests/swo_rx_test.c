@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 #include "swo_rx_model.h"
+#include "../ports/hpm/uart_rx_span.h"
 
 void cdc_uart_bridge_reset(void)
 {
@@ -9,6 +10,9 @@ void cdc_uart_bridge_reset(void)
 static probex_session_t session = {.hello_complete = true, .host_max_rx_body = PROBER_MAX_WIRE_PAYLOAD};
 static tunnel_reply_t reply;
 static uint8_t *const out = reply.body;
+
+enum { RATE_COUNT = SWO_MAX_BAUD == 10000000,
+       RATE_SIZE = 16 + 4 * RATE_COUNT };
 
 static unsigned command(unsigned op, unsigned arg)
 {
@@ -20,8 +24,12 @@ static unsigned command(unsigned op, unsigned arg)
     if (rc)
         assert(!reply.body_length);
     else if (op == SWO_RATES) {
-        static const uint8_t rates[] = {1, 6, 1, 0, 0x10, 0x27, 0, 0, 0, 0x12, 0x7a, 0, 0, 0x12, 0x7a, 0};
-        assert(reply.body_length == sizeof(rates) && !memcmp(out, rates, sizeof(rates)));
+        const uint8_t prefix[] = {1, 6, 1, RATE_COUNT, 0x10, 0x27, 0, 0};
+        assert(reply.body_length == RATE_SIZE && !memcmp(out, prefix, sizeof(prefix)));
+        assert(probex_load_le32(out + 8) == SWO_MAX_BAUD);
+        assert(probex_load_le32(out + 12) == 8000000);
+        if (RATE_COUNT >= 1)
+            assert(probex_load_le32(out + 16) == 10000000);
     } else {
         assert((out[2] & 0x80U) == (op == SWO_CAPS ? 0x80U : 0U));
         assert(out[0] == 1 && out[1] == op && probex_load_le32(out + 20) == 8192);
@@ -38,18 +46,18 @@ static void check_rates(void)
     const bool owned = pin, stopped = halted, reset = s_session_reset_requested, dtr = s_dtr;
     const bool polling = s_uart_dma_polled;
     s_uart_dma_polled = tc_pending = true;
-    session.host_max_rx_body = 16;
+    session.host_max_rx_body = RATE_SIZE;
     probex_session_t saved;
     memcpy(&saved, &session, sizeof(saved));
     assert(!command(SWO_RATES, 0));
     assert(command(SWO_RATES, 1) == PROBER_STATUS_INVALID_ARGUMENT);
     assert(command(SWO_RATES, 0x80000000U) == PROBER_STATUS_INVALID_ARGUMENT);
     assert(!memcmp(&session, &saved, sizeof(session)));
-    memset(out, 0xa5, 16);
-    for (unsigned cap = 0; cap < 16; ++cap) {
+    memset(out, 0xa5, RATE_SIZE);
+    for (unsigned cap = 0; cap < RATE_SIZE; ++cap) {
         session.host_max_rx_body = cap;
         assert(command(SWO_RATES, 0) == PROBER_STATUS_OVERFLOW);
-        for (unsigned i = 0; i < 16; ++i)
+        for (unsigned i = 0; i < RATE_SIZE; ++i)
             assert(out[i] == 0xa5);
     }
     session.host_max_rx_body = PROBER_MAX_WIRE_PAYLOAD;
@@ -58,6 +66,44 @@ static void check_rates(void)
     assert(!memcmp(&capture, &swo, sizeof(swo)));
     tc_pending = false;
     s_uart_dma_polled = polling;
+}
+
+/* Model 8N1 bursts between host reads, using the real DMA span limits.
+ * This checks accounting and data integrity, not wall-clock throughput. */
+static void check_dma_boundaries(void)
+{
+    const unsigned size = sizeof(s_uart_rx_dma_buffer);
+    unsigned offset = 0;
+    s_uart_dma_polled = false;
+    assert(!command(SWO_START, SWO_MAX_BAUD));
+    for (unsigned step = 0; step < 1024; ++step) {
+        unsigned pending = (1 + step % 8) * (SWO_MAX_BAUD / 10000);
+        while (pending) {
+            const unsigned span = uart_rx_span(size, produced, s_uart_rx_consumed_bytes);
+            assert(span);
+            const unsigned n = pending < span ? pending : span;
+            for (unsigned i = 0; i < n; ++i)
+                s_uart_rx_dma_buffer[(produced + i) % size] = (uint8_t)(produced + i);
+            produced += n;
+            pending -= n;
+            if (n == span)
+                tc_pending = true;
+        }
+        while (offset != produced) {
+            assert(!command(SWO_READ, swo.id) && !out[2] && !tc_pending);
+            assert(probex_load_le32(out + 12) == offset && reply.body_length > SWO_HEADER);
+            for (unsigned i = SWO_HEADER; i < reply.body_length; ++i, ++offset)
+                assert(out[i] == (uint8_t)offset);
+        }
+    }
+    produced += size;
+    assert(!uart_rx_span(size, produced, s_uart_rx_consumed_bytes));
+    assert(!command(SWO_STATUS, swo.id) && !out[2]);
+    ++s_stats.uart_rx_overrun_errors;
+    assert(!command(SWO_STATUS, swo.id) && out[2] == SWO_GAP);
+    assert(!command(SWO_STOP, swo.id) && out[2] == SWO_GAP);
+    assert(!command(SWO_RELEASE, swo.id) && !pin && baud == 115200);
+    s_session_reset_requested = false;
 }
 
 int main(void)
@@ -89,9 +135,24 @@ int main(void)
     s_uart_tx_dma_active = true;
     assert(command(SWO_START, 2000000) == PROBER_STATUS_BUSY);
     s_uart_tx_dma_active = false;
-    assert(!command(SWO_CAPS, 0) && !pin && probex_load_le32(out + 8) == 8000000);
+    assert(!command(SWO_CAPS, 0) && !pin && probex_load_le32(out + 8) == SWO_MAX_BAUD);
     assert(command(SWO_START, 0) == PROBER_STATUS_INVALID_ARGUMENT);
     assert(command(SWO_START, 8000001) == PROBER_STATUS_INVALID_ARGUMENT);
+    assert(command(SWO_START, 16000000) == PROBER_STATUS_INVALID_ARGUMENT);
+    assert(command(SWO_START, SWO_MAX_BAUD + 1) == PROBER_STATUS_INVALID_ARGUMENT);
+    assert(!baud && !pin);
+    if (SWO_MAX_BAUD == 8000000)
+        assert(command(SWO_START, 10000000) == PROBER_STATUS_INVALID_ARGUMENT);
+    assert(command(SWO_START, 9999999) == PROBER_STATUS_INVALID_ARGUMENT);
+    /* Reject a receiver just outside the 2% window before taking the pin. */
+    clock_offset = 1600010;
+    assert(command(SWO_START, SWO_MAX_BAUD) == PROBER_STATUS_INVALID_ARGUMENT);
+    assert(!pin && !swo.state && baud == 115200);
+    clock_offset -= 10;
+    assert(!command(SWO_START, SWO_MAX_BAUD));
+    clock_offset = 0;
+    assert(!command(SWO_RELEASE, swo.id));
+    s_session_reset_requested = false;
     assert(command(SWO_RATES + 1, 0) == PROBER_STATUS_INVALID_ARGUMENT);
     session.host_max_rx_body = SWO_HEADER;
     assert(command(SWO_START, 2000000) == PROBER_STATUS_OVERFLOW);
@@ -100,7 +161,7 @@ int main(void)
     assert(command(SWO_START, 2000000) == PROBER_STATUS_BUSY && !pin);
     s_dtr = false;
     produced = UINT32_MAX - 512;
-    assert(!command(SWO_START, 2000000) && pin && probex_load_le32(out + 8) == 2000000);
+    assert(!command(SWO_START, SWO_MAX_BAUD) && pin && probex_load_le32(out + 8) == SWO_MAX_BAUD);
     unsigned id = probex_load_le32(out + 4);
     assert(id && command(SWO_READ, id + 1) == PROBER_STATUS_INVALID_STATE);
     assert(!command(SWO_READ, id) && reply.body_length == 24);
@@ -141,7 +202,7 @@ int main(void)
     conflict = s_dtr = false;
     assert(command(SWO_START, 2000000) == PROBER_STATUS_BUSY);
     s_session_reset_requested = false; /* foreground CDC reset completed */
-    assert(!command(SWO_START, 2000000) && swo.id != id);
+    assert(!command(SWO_START, SWO_MAX_BAUD) && swo.id != id);
     id = swo.id;
     /* Repeat the same DMA pattern for a full 32-bit capture offset.
      * Shorten the last transfer to exercise a split read across zero. */
@@ -170,7 +231,6 @@ int main(void)
     uart_unlock(1);
     assert(!pin && baud == 115200 && !swo.state && !s_uart_rx_dma_fault);
     s_session_reset_requested = false;
-    assert(!command(SWO_START, 2000000) && swo.id != id);
-    assert(!command(SWO_RELEASE, swo.id));
+    check_dma_boundaries();
     puts("PASS SWO DMA model: 16 MiB pattern + 4 GiB stream, ring and uint32 wrap, BUSY, frozen tail, errors, reset and CDC restore");
 }

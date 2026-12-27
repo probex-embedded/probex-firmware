@@ -429,8 +429,8 @@ def main():
     if args.baud is None and (args.min_bytes != 1 or args.recover or args.output or args.require_tail or
                               args.seconds is not None or args.max_idle is not None):
         parser.error("capture options require --baud")
-    if args.baud is not None and not 10000 <= args.baud <= 8000000:
-        parser.error("baud must be 10000..8000000")
+    if args.baud is not None and not 10000 <= args.baud <= 0xffffffff:
+        parser.error("baud must be >= 10000 and fit uint32 (subject to CAPS/RATES)")
     if any(v is not None and (not math.isfinite(v) or v <= 0) for v in (args.seconds, args.max_idle)):
         parser.error("time values must be finite and positive")
     if args.recover and (not args.marker or not 4 <= len(args.marker) <= 64 or args.cdc_baud <= 0):

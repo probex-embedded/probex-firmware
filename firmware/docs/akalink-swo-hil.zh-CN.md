@@ -79,11 +79,11 @@ python3 -B tests/akalink_swo_hil.py --serial "$SN"
 
 协议要求先发 HELLO，再发 GET_FIRMWARE_INFO。HELLO 会结束上次调试会话。返回 profile 非 6、格式错误或通信失败时立即退出，不发 CAPS、START、SWD 或 JTAG 命令，不打开 CDC，不尝试其他设备。不得拿已知 profile 1 的设备做反向测试，使用离线用例即可。
 
-预期看到 `profile=6`、`CAPS max_baud=8000000 ring=8192` 和 `PASS`。记下探针序列号、固件版本、构建时间、目标型号、目标时钟和数据源配置。若 CAPS 不可用，结束测试。支持扩展时还应看到 `RATES NRZ min=10000 max=8000000 continuous_max=8000000 discrete=()`。查询失败立即停止，旧固件未声明扩展时跳过此查询。
+默认构建预期看到 `profile=6`、`CAPS max_baud=10000000 ring=8192` 和 `PASS`。记下探针序列号、固件版本、构建时间、目标型号、目标时钟和数据源配置。若 CAPS 不可用，结束测试。支持扩展时还应看到 `RATES NRZ min=10000 max=10000000 continuous_max=8000000 discrete=(10000000,)`。查询失败立即停止，旧固件未声明扩展时跳过此查询。
 
 ## 4. 多档波特率
 
-依次设置目标和脚本为同一档，每档采集 30 秒。可按目标时钟能整除的波特率补充测试。8 Mbaud 是能力上限，实际稳定速率需逐档记录。以下循环每档需要人工确认，任何失败都会停止后续档位。
+依次设置目标和脚本为同一档，每档采集 30 秒。可按目标时钟能整除的波特率补充测试。默认连续范围为 10 kbaud 至 8 Mbaud，另有 10 Mbaud 离散档，根时钟 80 MHz、8 倍过采样、分频 1。兼容构建可指定 `-DPROBEX_SWO_MAX_BAUD=8000000`，其 RATES 无离散档。实际稳定速率需逐档记录。以下循环每档需要人工确认，任何失败都会停止后续档位。
 
 ```sh
 for baud in 115200 500000 1000000 2000000 4000000 8000000; do
@@ -92,6 +92,13 @@ for baud in 115200 500000 1000000 2000000 4000000 8000000; do
     python3 -B tests/akalink_swo_hil.py --serial "$SN" --baud "$baud" \
         --seconds 30 --min-bytes 16384 --max-idle 5 || break
 done
+```
+
+仅当查询允许 10 Mbaud，且信号源能精确输出 10 Mbaud 时，再执行以下测试。使用可验证的递增序列，采集期间核对接收内容，记录停止后的尾包，并按后文复测 CDC 恢复。8N1 连续满载约为 1 MB/s，8192 字节空环约 8.192 ms 即可填满。检查序号连续性、错误标志和吞吐量，不能仅凭命令成功判定无丢字节。
+
+```sh
+python3 -B tests/akalink_swo_hil.py --serial "$SN" --baud 10000000 \
+  --seconds 30 --min-bytes 16384 --max-idle 5 --output /tmp/akalink-10m-run01.bin
 ```
 
 每档应收到至少两个环形缓冲区的数据，无超过 5 秒的主机读数空窗（含启动等待），实际波特率误差不超过 2%。若需核对内容，追加 `--output /tmp/akalink-2m-run01.bin` 等新文件名，按已知数据源核对序号及内容。脚本拒绝覆盖已有文件。散列用于标识原始采样，起止点不同的两次采样不能直接比较散列。

@@ -57,9 +57,15 @@ static bool swo_position(uint32_t *pos)
     return uart_rx_produced_bytes(pos);
 }
 
+/* Above the continuous range only the exact 10 Mbaud point is available. */
+static bool swo_rate_supported(uint32_t baud)
+{
+    return (baud >= SWO_MIN_BAUD && baud <= SWO_CONTINUOUS_MAX) || baud == SWO_MAX_BAUD;
+}
+
 static probex_status_t swo_start(uint32_t baud)
 {
-    if (baud < SWO_MIN_BAUD || baud > SWO_MAX_BAUD)
+    if (!swo_rate_supported(baud))
         return PROBER_STATUS_INVALID_ARGUMENT;
     if (swo.state || s_dtr || s_session_reset_requested || s_uart_tx_dma_active || s_uart_rx_loan_length ||
         s_uart_rx_dma_fault)
@@ -70,8 +76,13 @@ static probex_status_t swo_start(uint32_t baud)
         return PROBER_STATUS_INVALID_ARGUMENT;
     }
     const uint32_t actual = swo_baud();
+    const uint32_t error = actual > baud ? actual - baud : baud - actual;
+    if (error > baud / 50U) {
+        (void)uart_configure(&s_active_line_coding);
+        return PROBER_STATUS_INVALID_ARGUMENT;
+    }
     uint32_t pos;
-    if (!actual || !swo_position(&pos) || s_uart_rx_dma_fault || !probex_board_swo_rx(true)) {
+    if (!swo_position(&pos) || s_uart_rx_dma_fault || !probex_board_swo_rx(true)) {
         (void)uart_configure(&s_active_line_coding);
         return PROBER_STATUS_BUSY;
     }
@@ -93,20 +104,24 @@ probex_status_t probex_swo_command(uint8_t op, uint32_t arg, uint8_t *out, uint3
     if (probex_board_info()->profile_id != AKALINK_LITE)
         return PROBER_STATUS_UNAVAILABLE;
     /* Static capability query, even while frozen. Do not service DMA or
-     * inspect the capture. The v1 descriptor has no discrete entries. */
+     * inspect the capture. */
     if (op == SWO_RATES) {
         if (arg != 0U)
             return PROBER_STATUS_INVALID_ARGUMENT;
-        if (cap < SWO_RATES_HEADER)
+        const uint8_t count = SWO_MAX_BAUD > SWO_CONTINUOUS_MAX ? 1U : 0U;
+        const uint16_t size = SWO_RATES_HEADER + 4U * count;
+        if (cap < size)
             return PROBER_STATUS_OVERFLOW;
         out[0] = 1;
         out[1] = SWO_RATES;
         out[2] = SWO_ENCODING_NRZ;
-        out[3] = 0;
+        out[3] = count;
         probex_store_le32(out + 4, SWO_MIN_BAUD);
         probex_store_le32(out + 8, SWO_MAX_BAUD);
-        probex_store_le32(out + 12, SWO_MAX_BAUD);
-        *len = SWO_RATES_HEADER;
+        probex_store_le32(out + 12, SWO_CONTINUOUS_MAX);
+        if (count)
+            probex_store_le32(out + SWO_RATES_HEADER, SWO_MAX_BAUD);
+        *len = size;
         return PROBER_STATUS_OK;
     }
     if (cap < SWO_HEADER || ((op == SWO_START || op == SWO_READ) && cap == SWO_HEADER))

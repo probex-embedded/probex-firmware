@@ -24,12 +24,12 @@ class Device:
     def add(self, tunnel, op, body, reply=b"", status=0, stop=False):
         self.steps.append((tunnel, op, body, reply, status, stop))
 
-    def swo(self, op, state, offset=0, remaining=0, data=b"", flags=0, stop=False):
+    def swo(self, op, state, offset=0, remaining=0, data=b"", flags=0, stop=False, maximum=8000000):
         if op == 1:
             self.capture_id += 1
         arg = 0 if op == 0 else 2000000 if op == 1 else self.capture_id
         header = struct.pack("<BBBBIIIII", 1, op, flags, state, self.capture_id,
-                             8000000 if op == 0 else 2000000, offset, remaining, 8192)
+                             maximum if op == 0 else 2000000, offset, remaining, 8192)
         self.add(3, 17, struct.pack("<BI", op, arg), header + data, stop=stop)
 
     def write(self, ep, packet, timeout):
@@ -104,16 +104,25 @@ class TestHil(unittest.TestCase):
     def check_handler(self, sig, saved):
         self.assertEqual(signal.getsignal(sig), saved)
 
+    def test_cli_uses_firmware_limits(self):
+        argv = ["hil", "--serial", "PXLITE-00000001", "--baud", "10000000"]
+        with patch.object(sys, "argv", argv), patch.object(hil, "open_probe"), patch.object(hil, "run") as run:
+            hil.main()
+            self.assertEqual(run.call_args.args[1].baud, 10000000)
+
     def test_rates_sets(self):
         for continuous, rates, accepted, rejected in [
             (8000000, (), 10000, 9999),
+            (8000000, (10000000,), 10000000, 8000001),
+            (8000000, (10000000,), 8000000, 9999999),
             (1000000, (2000000, 8000000), 2000000, 1000001),
             (0, (10000, 8000000), 8000000, 2000000),
         ]:
             for baud in (accepted, rejected):
                 dev = Device()
-                dev.swo(hil.CAPS, 0, flags=0x80)
-                raw = struct.pack("<BBBBIII", 1, 6, 1, len(rates), 10000, 8000000, continuous)
+                maximum = rates[-1] if rates else continuous
+                dev.swo(hil.CAPS, 0, flags=0x80, maximum=maximum)
+                raw = struct.pack("<BBBBIII", 1, 6, 1, len(rates), 10000, maximum, continuous)
                 dev.add(3, 17, struct.pack("<BI", 6, 0), raw + struct.pack(f"<{len(rates)}I", *rates))
                 probe = hil.Probe(dev)
                 probe.identify()
