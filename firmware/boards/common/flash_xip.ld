@@ -321,10 +321,10 @@ SECTIONS
     ASSERT(!UF2_BUILD || (SIZEOF(.nor_cfg_option) == 0 && SIZEOF(.boot_header) == 0),
            "TinyUF2 application must not contain ROM boot headers")
 
-    ASSERT(__scan_ilm_end <= ORIGIN(ILM) + LENGTH(ILM) - 1K,
-           "ProbeX Lite requires 1 KiB of ILM headroom")
-    ASSERT(ADDR(.stack) + SIZEOF(.stack) <= ORIGIN(DLM) + LENGTH(DLM) - 1K,
-           "ProbeX Lite requires 1 KiB of DLM headroom")
-    ASSERT(ADDR(.ahb_sram) + SIZEOF(.ahb_sram) <= ORIGIN(AHB_SRAM) + LENGTH(AHB_SRAM) - 1K,
-           "ProbeX Lite requires 1 KiB of AHB SRAM headroom")
+    ASSERT(__scan_ilm_end <= ORIGIN(ILM) + LENGTH(ILM) - @PROBEX_RAM_RESERVE@,
+           "ProbeX exceeds the usable ILM region")
+    ASSERT(ADDR(.stack) + SIZEOF(.stack) <= ORIGIN(DLM) + LENGTH(DLM) - @PROBEX_RAM_RESERVE@,
+           "ProbeX exceeds the usable DLM region")
+    ASSERT(ADDR(.ahb_sram) + SIZEOF(.ahb_sram) <= ORIGIN(AHB_SRAM) + LENGTH(AHB_SRAM) - @PROBEX_RAM_RESERVE@,
+           "ProbeX exceeds the usable AHB SRAM region")
 }

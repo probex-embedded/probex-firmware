@@ -382,7 +382,7 @@ static void check_new_wire_operations(void)
     set_mem_steps(wait8, 15U);
     s_mem_failure = 10U;
     assert(run(k_swd_mem, sizeof(k_swd_mem), 256U) == PROBER_STATUS_BUSY);
-    check_prefix(0U, 0U, 0U);
+    check_prefix(0U, 0U, 2U);
     assert(s_mem_step == 15U);
 
     /* No AP write after a failed abort, even if abort itself returns WAIT. */
@@ -391,6 +391,7 @@ static void check_new_wire_operations(void)
     s_mem_failure = 10U;
     s_cleanup_failure = 11U;
     assert(run(k_swd_mem, sizeof(k_swd_mem), 256U) == PROBER_STATUS_BUSY);
+    check_prefix(0U, 0U, 2U);
     assert(s_mem_step == 12U);
 
     uint8_t write16[sizeof(k_swd_mem)];
@@ -532,7 +533,7 @@ static void check_logical_access_and_fault_recovery(void)
     set_mem_steps(wait_restore, 15U);
     s_mem_failure = 10U;
     assert(run(k_mem_fault, sizeof(k_mem_fault), 256U) == PROBER_STATUS_BUSY);
-    check_prefix(0U, 0U, 0U);
+    check_prefix(0U, 0U, 2U);
     assert(s_mem_step == 15U);
 
     reset_wire();
@@ -1085,6 +1086,21 @@ bool probex_swd_transaction(probex_swd_transaction_t op, uint32_t prefix, unsign
 
 static void check_transaction_limit(void)
 {
+    /* An ordinary APv1 read can stall before the burst starts. Only
+     * abort a confirmed AP or RDBUFF WAIT, never a DP SELECT or no ACK. */
+    const mem_step_t stalled[] = {
+        {8U, 0U}, {3U, 0U}, {14U, 0x52U}, {0U, 0x1fU},
+    };
+    sequences = false;
+    for (unsigned i = 0U; i < 3U; ++i) {
+        uint8_t data[4] = {0U};
+        reset_wire();
+        set_mem_steps(stalled, 4U);
+        s_mem_failure = i ? 2U : 0U;
+        s_mem_failure_ack = i == 2U ? 7U : 2U;
+        assert(arm_dap_memory(1000000U, 0U, 0x3c0U, 1U, NULL, data, false) != PROBER_STATUS_OK);
+        assert(!s_bus_open && s_mem_step == (i == 0U ? 1U : i == 1U ? 4U : 3U));
+    }
     mem_step_t steps[22] = {{8U, 0U}, {3U, 0U}, {14U, 0x52U}, {5U, 0x3c0U}};
     uint8_t buf[66];
     sequences = true;
@@ -1132,14 +1148,18 @@ static void check_transactions(void)
         for (unsigned fault = 0; fault <= 8U; ++fault) {
             reset_wire();
             transactions = 0U;
-            set_mem_steps(steps, 8U);
+            mem_step_t wire[8];
+            memcpy(wire, steps, sizeof(wire));
+            if (fault == 3U) /* CSW write WAIT, outside the accelerated transaction. */
+                wire[4] = (mem_step_t){0U, 0x1fU};
+            set_mem_steps(wire, 8U);
             s_mem_failure = fault;
             uint8_t data[4] = {15U};
             assert(arm_dap_memory(1000000U, 2U, 0x100U, 1U, write ? data : NULL,
                                   write ? NULL : data, false) ==
                    (fault == 8U ? PROBER_STATUS_OK : PROBER_STATUS_IO_FAULT));
             assert(!s_bus_open && transactions == 1U + (fault >= 4U));
-            assert(s_mem_step == (fault < 8U ? fault + 1U : 8U));
+            assert(s_mem_step == (fault == 3U ? 5U : fault < 8U ? fault + 1U : 8U));
             assert(probex_load_le32(data) == (write || fault < 8U ? 15U : 0x1234U));
         }
     }
@@ -1423,6 +1443,23 @@ arm_jtag_reply_t arm_jtag_exchange(uint8_t flags, uint32_t *value)
     return ARM_JTAG_REPLY_PROTOCOL_ERROR;
 }
 
+/* For each possible failure, accept only the original prefix followed
+ * by one DP ABORT on AP or RDBUFF WAIT. No replay or guessed CSW. */
+static unsigned wait_prefix(mem_step_t *wire, const mem_step_t *steps, unsigned count, unsigned failure)
+{
+    memcpy(wire, steps, count * sizeof(*wire));
+    unsigned expected = count;
+    if (failure < count) {
+        expected = failure + 1U;
+        const uint8_t req = steps[failure].request;
+        if ((req & 1U) || req == 14U)
+            wire[expected++] = (mem_step_t){0U, 0x1fU};
+    }
+    set_mem_steps(wire, expected);
+    s_mem_failure = failure;
+    return expected;
+}
+
 static void check_borrowed_csw(void)
 {
     /* A non-default original mode must survive a banked sample. */
@@ -1433,15 +1470,15 @@ static void check_borrowed_csw(void)
     };
     for (unsigned failure = 0U; failure <= 12U; ++failure) {
         reset_wire();
-        set_mem_steps(banked, 12U);
-        s_mem_failure = failure;
+        mem_step_t wire[13];
+        const unsigned expected = wait_prefix(wire, banked, 12U, failure);
         probex_status_t status = arm_dap_sample_banked_begin(1000000U, 2U, 0x20000004U);
         if (status == PROBER_STATUS_OK) {
             assert(!arm_dap_read_batch_matches(1000000U, 2U));
             status = arm_dap_sample_end(2U, false);
         }
         assert(status == (failure == 12U ? PROBER_STATUS_OK : PROBER_STATUS_IO_FAULT));
-        assert(!s_bus_open && s_mem_step == (failure == 12U ? 12U : failure + 1U));
+        assert(!s_bus_open && s_mem_step == expected);
         assert(arm_dap_sample_end(2U, false) == PROBER_STATUS_INVALID_STATE);
     }
 
@@ -1454,14 +1491,14 @@ static void check_borrowed_csw(void)
     };
     for (unsigned failure = 3U; failure <= 17U; ++failure) {
         reset_wire();
-        set_mem_steps(edge, 17U);
-        s_mem_failure = failure;
+        mem_step_t wire[18];
+        const unsigned expected = wait_prefix(wire, edge, 17U, failure);
         assert(arm_dap_prepare_read_batch(1000000U, 2U) == PROBER_STATUS_OK);
         const uint8_t byte = 0xabU;
         assert(arm_dap_rtt_write_edge(0x20000001U, &byte, 1U) ==
                (failure == 17U ? PROBER_STATUS_OK : PROBER_STATUS_IO_FAULT));
         assert(s_bus_open == (failure == 17U));
-        assert(s_mem_step == (failure == 17U ? 17U : failure + 1U));
+        assert(s_mem_step == expected);
         arm_dap_close_batch();
     }
 }

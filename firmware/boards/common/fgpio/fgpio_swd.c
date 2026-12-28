@@ -254,11 +254,12 @@ PROBER_DEBUG_RAMFUNC
 static bool swd_exchange_attempts(uint8_t request, uint32_t *data, uint8_t *ack, unsigned idle,
                                 bool lead_idle, unsigned attempts)
 {
-    *ack = SWD_NO_ACK;
+    *ack = 0U;
     const unsigned period = s_swd_period;
     bool ok = period != 0U;
     for (unsigned attempt = 0; ok && attempt < attempts; ++attempt) {
         if (s_fgpio_swd_fast) {
+            *ack = 0U; /* Ownership can be lost between WAIT retries. */
             const uint32_t irq = fgpio_irq_mask();
             ok = g_fgpio_debug_owner == fgpio_debug_swd && !probex_usb_protocol_reset_pending() &&
                 swd_wire_packet(period, request, data, ack, idle, lead_idle && attempt == 0U);

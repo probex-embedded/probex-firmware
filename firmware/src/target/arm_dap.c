@@ -107,6 +107,19 @@ typedef struct batch_access {
     uint32_t ctrl_stat;
 } batch_access_t;
 
+static bool pending_ap_request(uint8_t request)
+{
+    return (request & 1U) || (request & 0x0fU) == DP_RDBUFF_R;
+}
+
+static probex_status_t abort_pending_ap(uint8_t flags)
+{
+    uint32_t abort = DP_ABORT_DAPABORT | DP_ABORT_CLEAR_STICKY;
+    uint8_t ack;
+    const uint8_t dp = DP_ABORT_W | (flags & SWD_REQ_ORUNDETECT);
+    return batch_swd_word(dp, &abort, &ack, NULL);
+}
+
 static bool batch_word(batch_access_t *access, uint8_t request, uint32_t *value)
 {
     access->confirmed_fault = false;
@@ -135,11 +148,8 @@ static bool batch_word(batch_access_t *access, uint8_t request, uint32_t *value)
          * Only terminate managed AP traffic, never raw scripts or JTAG.
          * Keep the failed receipt and never replay the original request. */
         if (access->status == PROBER_STATUS_BUSY && access->ack == DAP_ACK_WAIT &&
-            ((request & 1U) || request == DP_RDBUFF_R)) {
-            uint32_t abort = DP_ABORT_DAPABORT | DP_ABORT_CLEAR_STICKY;
-            uint8_t ack;
-            const uint8_t dp = DP_ABORT_W | (flags & SWD_REQ_ORUNDETECT);
-            const probex_status_t status = batch_swd_word(dp, &abort, &ack, NULL);
+            pending_ap_request(request)) {
+            const probex_status_t status = abort_pending_ap(flags);
             access->wait_aborted = status == PROBER_STATUS_OK;
             if (!access->wait_aborted)
                 access->status = status;
@@ -205,6 +215,10 @@ static probex_status_t batch_wait_restore(const batch_access_t *access, uint32_t
 static probex_status_t batch_fault(batch_access_t *access, bool ignore_fault, bool restore_csw,
                                   uint32_t csw, arm_dap_batch_result_t *result)
 {
+    /* MEM-AP does not populate the per-register result. Keep the failed
+     * SWD WAIT independent of the abort and borrowed CSW cleanup. */
+    if (!access->jtag && access->status == PROBER_STATUS_BUSY && access->ack == DAP_ACK_WAIT)
+        result->ack = access->ack;
     if (restore_csw && access->wait_aborted)
         return batch_wait_restore(access, csw);
     if (!ignore_fault || !access->confirmed_fault || (!access->jtag && !access->swd_timing_known))
@@ -721,7 +735,15 @@ static bool dap_word(uint8_t request, uint32_t *value)
 {
     uint8_t ack = 0U;
     bool success = !probex_usb_protocol_reset_pending() && probex_swd_exchange(request, value, &ack);
-    return success && ack == 1U;
+    /* Block replies have no ACK field. Resolve a terminal WAIT here while
+     * the originating transfer is still known, without replaying it. */
+    if (success && ack == DAP_ACK_WAIT && pending_ap_request(request) &&
+        !probex_usb_protocol_reset_pending()) {
+        uint32_t abort = DP_ABORT_DAPABORT | DP_ABORT_CLEAR_STICKY;
+        (void)probex_swd_exchange(DP_ABORT_W, &abort, &ack);
+        return false;
+    }
+    return success && ack == DAP_ACK_OK;
 }
 
 static bool dap_write(uint8_t request, uint32_t value)

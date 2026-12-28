@@ -136,6 +136,16 @@ int main(void)
     fail_phase = 1U;
     assert(!swd_wire_sequence(3U, 64U, false, 0U, &rx));
     assert(phase_count == 1U && rx == UINT64_MAX);
+    /* A failed header or turnaround did not sample any ACK, including
+     * when a preceding attempt left a WAIT in the caller's output. */
+    for (unsigned i = 1U; i <= 2U; ++i) {
+        uint8_t ack = i == 1U ? SWD_NO_ACK : SWD_ACK_WAIT;
+        uint32_t word = 0U;
+        fail_phase = i;
+        phase_count = 0U;
+        assert(!swd_wire_packet(3U, SWD_REQ_READ, &word, &ack, 1U, false));
+        assert(phase_count == i && ack == 0U);
+    }
     const uint8_t wait_ok[] = {SWD_ACK_WAIT, SWD_ACK_OK};
     const uint8_t fault[] = {SWD_ACK_FAULT};
     const uint8_t no_ack[] = {SWD_NO_ACK};

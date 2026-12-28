@@ -16,6 +16,7 @@ bool swd_wire_packet(unsigned period, uint8_t request, uint32_t *data, uint8_t *
     uint32_t response;
     if (!swd_wire_phase(period, 8U + lead_idle, true, (uint32_t)header << lead_idle, NULL, NULL) ||
         !swd_wire_phase(period, read ? 4U : 5U, false, 0, &response, NULL)) {
+        *ack = 0U; /* No sample. Do not report the sentinel or a prior WAIT. */
         return false;
     }
     *ack = (response >> 1U) & 7U;

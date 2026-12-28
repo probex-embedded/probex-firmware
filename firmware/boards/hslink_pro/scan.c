@@ -418,7 +418,11 @@ static bool swd_exchange(uint8_t request, uint32_t *data, uint8_t *ack, unsigned
 {
     *ack = SWD_NO_ACK;
     for (unsigned attempt = 0U; attempt < attempts; ++attempt) {
-        if (!hslink_debug_check_voltage() || !swd_wire_packet(s_swd_half, request, data, ack, idle, false))
+        if (!hslink_debug_check_voltage()) {
+            *ack = 0U;
+            return false;
+        }
+        if (!swd_wire_packet(s_swd_half, request, data, ack, idle, false))
             return false;
         if (s_swd_half >= PROBER_BOARD_CPU_CLOCK_HZ / 1000000U)
             service_slow_wire();

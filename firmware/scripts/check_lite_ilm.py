@@ -103,8 +103,8 @@ elf = Path(sys.argv[2])
 binary = elf.with_suffix('.bin').read_bytes()
 data = elf.read_bytes()
 base = bases.get('.nor_cfg_option', bases['.start'])
-end = 0
 fast_end = bases['.fast'] + sections['.fast'][0]
+end = fast_end
 for name in images | {'.fast', '.vectors', '.data', '.text', '.start'}:
     size, vma, lma, offset = sections[name]
     start = lma - base
@@ -114,7 +114,8 @@ for name in images | {'.fast', '.vectors', '.data', '.text', '.start'}:
         if vma < fast_end or vma % 32:
             sys.exit(f"Misaligned or overlapping scan slot in {name}")
         end = max(end, vma + size)
-if end > 0x1fc00:
-    sys.exit("Less than 1 KiB ILM reserve")
+end = (end + 7) & ~7  # Match __scan_ilm_end in flash_xip.ld.
+if end > 0x20000:
+    sys.exit("Lite scan images exceed ILM capacity")
 print(f"Lite ILM verified: {len(images)} images, {0x20000-end} bytes free, "
       f"{len(edges)} reviewed XIP references")
