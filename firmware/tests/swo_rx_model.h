@@ -18,7 +18,7 @@ static struct {
 } uart;
 #define TARGET_UART (&uart)
 #define UART_OSCR_OSC_GET(n) (n)
-static const unsigned uart_root = 80000000;
+static unsigned uart_root = 80000000;
 static int clock_offset;
 static unsigned clock_get_frequency(unsigned c)
 {
@@ -89,6 +89,8 @@ static int uart_configure(const struct cdc_line_coding *c)
 {
     assert(c->bDataBits == 8);
     baud = c->dwDTERate;
+    /* Model a different rated root for the non-default CDC setting. */
+    uart_root = baud == 1000000 ? 40000000 : 80000000;
     uart.OSCR = baud == 10000000 ? 8 : 10;
     uart.DLL = uart_root / uart.OSCR / baud;
     return 0;

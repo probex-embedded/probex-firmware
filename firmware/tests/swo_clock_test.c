@@ -43,9 +43,18 @@ hpm_stat_t clock_wait_source_stable(clock_name_t clock)
 int main(void)
 {
     const clk_src_t sources[] = {0, 1, 2, 3};
+    assert(probex_hpm_select_uart_clock(0, sources, 4, 115200) == status_success);
+    const clk_src_t cdc_source = source;
+    const uint32_t cdc_divider = divider;
+    assert(frequencies[source] <= (uint64_t)divider * PROBEX_UART_CLOCK_MAX_HZ);
+
     assert(probex_hpm_select_uart_clock(0, sources, 4, 10000000) == status_success);
     assert(frequencies[source] == divider * 80000000U);
+    assert(source != cdc_source || divider != cdc_divider);
     assert(probex_hpm_select_uart_clock(0, sources, 4, 20000000) != status_success);
+    assert(frequencies[source] == divider * 80000000U);
+
     assert(probex_hpm_select_uart_clock(0, sources, 4, 115200) == status_success);
-    puts("PASS SWO 10M at 80 MHz, out-of-range baud rejected, CDC clock selected");
+    assert(source == cdc_source && divider == cdc_divider);
+    puts("PASS SWO 10M at 80 MHz, out-of-range baud rejected, CDC source and divider restored");
 }

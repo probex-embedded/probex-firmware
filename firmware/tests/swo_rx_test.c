@@ -106,6 +106,43 @@ static void check_dma_boundaries(void)
     s_session_reset_requested = false;
 }
 
+static void check_cdc_restore(void)
+{
+    const struct cdc_line_coding saved = s_active_line_coding;
+    s_active_line_coding.dwDTERate = 1000000;
+    assert(uart_configure(&s_active_line_coding) == status_success);
+    const unsigned root = uart_root, osc = uart.OSCR, div = uart.DLL;
+    assert(swo_baud() == 1000000);
+
+    /* The DMA position check fails after the UART has been reconfigured. */
+    unstable = true;
+    assert(command(SWO_START, SWO_MAX_BAUD) == PROBER_STATUS_BUSY);
+    unstable = false;
+    assert(!pin && !swo.state && baud == 1000000);
+    assert(uart_root == root && uart.OSCR == osc && uart.DLL == div);
+
+    for (unsigned reset = 0; reset < 2; ++reset) {
+        assert(!command(SWO_START, SWO_MAX_BAUD));
+        assert(pin && uart_root != root && swo_baud() == SWO_MAX_BAUD);
+        if (reset) {
+            probex_swo_reset();
+            assert(s_session_reset_requested);
+            uart_lock();
+            swo_release();
+            uart_unlock(1);
+        } else {
+            assert(!command(SWO_STOP, swo.id));
+            assert(!command(SWO_RELEASE, swo.id));
+        }
+        assert(!pin && !swo.state && !halted && !s_uart_rx_dma_fault);
+        assert(baud == 1000000 && swo_baud() == baud);
+        assert(uart_root == root && uart.OSCR == osc && uart.DLL == div);
+        s_session_reset_requested = false;
+    }
+    s_active_line_coding = saved;
+    assert(uart_configure(&s_active_line_coding) == status_success);
+}
+
 int main(void)
 {
     assert(PROBER_TUNNEL_ARM == 0x03 && ARM_OP_SWO == 0x11);
@@ -232,5 +269,6 @@ int main(void)
     assert(!pin && baud == 115200 && !swo.state && !s_uart_rx_dma_fault);
     s_session_reset_requested = false;
     check_dma_boundaries();
+    check_cdc_restore();
     puts("PASS SWO DMA model: 16 MiB pattern + 4 GiB stream, ring and uint32 wrap, BUSY, frozen tail, errors, reset and CDC restore");
 }
