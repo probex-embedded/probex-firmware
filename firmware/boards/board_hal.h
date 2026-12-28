@@ -484,9 +484,10 @@ bool probex_arm_jtag_fast_ir(unsigned bits);
  * @param[in] request SWD APnDP, RnW and A[3:2] request bits in the low nibble.
  * @param[in,out] data Payload to write, or destination for the received 32-bit word.
  * @param[out] ack Wire acknowledgement. Interpret it separately from the function result.
+ * @param[out] retries Optional WAIT retry count, UINT8_MAX when unavailable.
  * @return true when the exchange path completed and returned a wire result.
  */
-bool probex_swd_exchange(uint8_t request, uint32_t *data, uint8_t *ack);
+bool probex_swd_exchange(uint8_t request, uint32_t *data, uint8_t *ack, uint8_t *retries);
 /** Open, optionally select SWD, exchange one request, and release the link.
  * @param[in] hz SWCLK in Hz.
  * @param[in] select_swd Whether to issue the wire selection sequence before the request.

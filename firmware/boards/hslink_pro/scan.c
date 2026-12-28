@@ -414,10 +414,12 @@ bool probex_swd_sequence(unsigned bits, bool drive, uint64_t tx, uint64_t *rx)
         swd_wire_sequence(s_swd_half, bits, drive, tx, rx);
 }
 
-static bool swd_exchange(uint8_t request, uint32_t *data, uint8_t *ack, unsigned idle, unsigned attempts)
+static bool swd_exchange(uint8_t request, uint32_t *data, uint8_t *ack, unsigned idle, unsigned attempts, uint8_t *retries)
 {
     *ack = SWD_NO_ACK;
     for (unsigned attempt = 0U; attempt < attempts; ++attempt) {
+        if (retries)
+            *retries = (uint8_t)attempt;
         if (!hslink_debug_check_voltage()) {
             *ack = 0U;
             return false;
@@ -629,7 +631,7 @@ static bool swd_fixed_recover(uint8_t request, uint32_t *data, uint8_t *ack)
         !swd_wire_phase(s_swd_half, 8U, true, 0U, NULL, NULL)) {
         return false;
     }
-    return *ack == SWD_ACK_FAULT || swd_exchange(request, data, ack, 1U, SWD_MAX_ATTEMPTS - 1U);
+    return *ack == SWD_ACK_FAULT || swd_exchange(request, data, ack, 1U, SWD_MAX_ATTEMPTS - 1U, NULL);
 }
 
 #ifdef PROBEX_SWD_WINDOW_30
@@ -654,9 +656,9 @@ bool probex_swd_window_word(uint8_t request, uint32_t *data, bool *wait)
 }
 #endif
 
-bool probex_swd_exchange(uint8_t request, uint32_t *data, uint8_t *ack)
+bool probex_swd_exchange(uint8_t request, uint32_t *data, uint8_t *ack, uint8_t *retries)
 {
-    return swd_exchange(request, data, ack, 1U, SWD_MAX_ATTEMPTS);
+    return swd_exchange(request, data, ack, 1U, SWD_MAX_ATTEMPTS, retries);
 }
 
 static inline bool swd_batch_write_enabled(bool fixed, bool batch_rate)
@@ -748,7 +750,7 @@ bool probex_swd_mem_ap_burst(unsigned words, const uint8_t *write, uint8_t *read
     for (unsigned i = 0U; i < words; ++i) {
         uint32_t data = write ? probex_load_le32(write + i * 4U) : 0U;
         uint8_t ack;
-        if (!swd_exchange(write ? 0x0dU : 0x0fU, &data, &ack, 1U, SWD_MAX_ATTEMPTS))
+        if (!swd_exchange(write ? 0x0dU : 0x0fU, &data, &ack, 1U, SWD_MAX_ATTEMPTS, NULL))
             return false;
         if (ack != SWD_ACK_OK) {
             *wait = ack == SWD_ACK_WAIT;
@@ -765,12 +767,12 @@ bool probex_swd_transfer(uint32_t hz, bool select_swd, uint8_t request, uint32_t
     *ack = 0U;
     if (!probex_swd_start(hz))
         return false;
-    bool ok = (!select_swd || swd_wire_select_sequence(s_swd_half)) && swd_exchange(request, data, ack, 8U, SWD_MAX_ATTEMPTS);
+    bool ok = (!select_swd || swd_wire_select_sequence(s_swd_half)) && swd_exchange(request, data, ack, 8U, SWD_MAX_ATTEMPTS, NULL);
     /* Re-select only for DPIDR. AP requests may have side effects. */
     if (select_swd && (request & 15U) == SWD_REQ_READ && (!ok || *ack != SWD_ACK_OK) &&
         scan_active()) {
         *ack = 0U;
-        ok = swd_wire_select_sequence(s_swd_half) && swd_exchange(request, data, ack, 8U, SWD_MAX_ATTEMPTS);
+        ok = swd_wire_select_sequence(s_swd_half) && swd_exchange(request, data, ack, 8U, SWD_MAX_ATTEMPTS, NULL);
     }
     const uint32_t irq = disable_global_irq(CSR_MSTATUS_MIE_MASK);
     if (ok && *ack == SWD_ACK_OK) {

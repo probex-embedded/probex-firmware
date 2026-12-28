@@ -250,7 +250,7 @@ bool probex_swd_rate_supported(uint32_t hz) { return hz > 0U; }
 bool probex_swd_start(uint32_t hz) { (void)hz; return true; }
 bool probex_swd_start_sequence(uint32_t hz) { (void)hz; return true; }
 void probex_swd_stop(void) {}
-bool probex_swd_exchange(uint8_t r, uint32_t *d, uint8_t *a) { (void)r; (void)d; (void)a; return false; }
+bool probex_swd_exchange(uint8_t r, uint32_t *d, uint8_t *a, uint8_t *n) { (void)n; (void)r; (void)d; (void)a; return false; }
 bool probex_swd_sequence(unsigned bits, bool drive, uint64_t tx, uint64_t *rx) { (void)bits; (void)drive; (void)tx; (void)rx; return false; }
 bool probex_swd_transfer(uint32_t hz, bool s, uint8_t r, uint32_t *d, uint8_t *a) { (void)hz; (void)s; (void)r; (void)d; (void)a; return false; }
 bool probex_swd_mem_ap_burst(unsigned w, const uint8_t *wd, uint8_t *rd, bool *wait) { (void)w; (void)wd; (void)rd; *wait = false; return false; }

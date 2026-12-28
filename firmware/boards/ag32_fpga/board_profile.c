@@ -468,8 +468,10 @@ bool probex_swd_sequence(unsigned bits, bool drive, uint64_t tx, uint64_t *rx)
     return ag32_dbg_gpio_swd_sequence(&s_board.gpio, bits, drive, tx, rx);
 }
 
-bool probex_swd_exchange(uint8_t request, uint32_t *data, uint8_t *ack)
+bool probex_swd_exchange(uint8_t request, uint32_t *data, uint8_t *ack, uint8_t *retries)
 {
+    if (retries)
+        *retries = UINT8_MAX; /* Hardware retry count unavailable. */
     if (s_board.link != AG32_LINK_SWD || ack == NULL) {
         return false;
     }
@@ -506,7 +508,7 @@ bool probex_swd_transfer(uint32_t hz, bool select_swd, uint8_t request, uint32_t
             (void)ag32_dbg_gpio_swd_sequence(&s_board.gpio, 8U,  true, 0U, NULL);
         }
     }
-    return probex_swd_exchange(request, data, ack);
+    return probex_swd_exchange(request, data, ack, NULL);
 }
 
 bool probex_swd_mem_ap_burst(unsigned words, const uint8_t *write_data, uint8_t *read_data, bool *wait)
@@ -583,7 +585,7 @@ bool probex_swd_window_word(uint8_t request, uint32_t *data, bool *wait)
 {
     *wait = false;
     uint8_t ack = 0U;
-    if (!probex_swd_exchange(request, data, &ack))
+    if (!probex_swd_exchange(request, data, &ack, NULL))
         return false;
     *wait = ack == 2U;
     return ack == 1U;

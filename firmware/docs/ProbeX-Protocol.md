@@ -762,7 +762,7 @@ Layout: `version:u8(1), max_ops:u8(16), reserved:u16(0), swd_flags:u16, jtag_fla
 | `2` | Raw JTAG shift (`kind 3`) | `10` | Explicit JTAG chain (`0x0C`) |
 | `3` | Raw SWD DAP (`kind 4`) | `11` | Extended MEM-AP (`kind 9`) |
 | `4` | ADIv5 MEM-AP (`kind 5`) | `12` | Direct SWJ pin control (`0x0D`) |
-| `5` | JTAG attach from Run-Test/Idle | `13` | Cortex-M native debug (`0x0E`) |
+| `5` | SWD diagnostics / JTAG attach from Run-Test/Idle | `13` | Cortex-M native debug (`0x0E`) |
 | `6` | Full DP/AP access (`kind 6`) | `14` | 32-item read-only `CORE_REGISTER_BATCH` (`0x09`) |
 | `7` | Recoverable per-item target fault (`0x80` flag) | `15` | SWD APv2 block read / JTAG banked WAIT |
 
@@ -770,12 +770,12 @@ Layout: `version:u8(1), max_ops:u8(16), reserved:u16(0), swd_flags:u16, jtag_fla
 
 > Bit 15 (`0x8000`) in `jtag_flags` indicates that banked core reads handle WAIT after a register selector write. Without it, use single reads for JTAG above 1 MHz. Bit 14 alone only describes packet capacity.
 
-> Bit 14 (`0x4000`) permits up to 32 read-only items per `0x09` request on that transport. Without this bit, or for any request containing writes, the limit remains 16. The `0x0B` `max_ops` field is unchanged. akaLink Lite, HSLink Pro, HPM5301EVK Lite and HPM5300EVK all enable this capability and report `swd_flags = 0xFBDB`, `jtag_flags = 0xFEF5` with native debug enabled (`0xDBDB` / `0xDEF5` without native debug).
-> Boards with full DFP and native debug but without bit 14 report `swd_flags = 0xBBDB`, `jtag_flags = 0x3EF5` (`0x9BDB` / `0x1EF5` without native debug).
+> Bit 14 (`0x4000`) permits up to 32 read-only items per `0x09` request on that transport. Without this bit, or for any request containing writes, the limit remains 16. The `0x0B` `max_ops` field is unchanged. akaLink Lite, HSLink Pro, HPM5301EVK Lite and HPM5300EVK all enable this capability and report `swd_flags = 0xFBFB`, `jtag_flags = 0xFEF5` with native debug enabled (`0xDBFB` / `0xDEF5` without native debug).
+> Boards with full DFP and native debug but without bit 14 report `swd_flags = 0xBBFB`, `jtag_flags = 0x3EF5` (`0x9BFB` / `0x1EF5` without native debug).
 
 #### `0x0B EXECUTE_DAP_BATCH`
 
-- **Request Header (8 B)**: `clock_hz:u32, transport:u8 (3=SWD, 4=JTAG), reserved:u8(0), op_count:u16 (1–16)`, followed by `op_count` variable-length records `[kind:u8, length:u8, data[length]]`.
+- **Request Header (8 B)**: `clock_hz:u32, transport:u8 (3=SWD, 4=JTAG), flags:u8, op_count:u16 (1–16)`, followed by `op_count` variable-length records `[kind:u8, length:u8, data[length]]`.
 - **Operation Kinds (`kind`)**:
 
 | `kind` | `data` Layout | Behavior & Result (`value:u64`) |
@@ -791,7 +791,11 @@ Layout: `version:u8(1), max_ops:u8(16), reserved:u16(0), swd_flags:u16, jtag_fla
 | `9` | `arch:u8 (5\|6), width:u8 (8\|16\|32\|64), read:u8, reserved:u8, ap:u64, addr:u64, value:u64` | Extended MEM-AP access (ADIv5 index or ADIv6 4 KiB base); 64-bit accesses handle dual DRW and restore `CSW`/high `TAR` |
 
 - **Response (8 B header + `completed` × 12 B)**:
-  - Header: `completed:u16, failed_index:u16 (0xFFFF=all ok), failed_ack:u8, reserved:u8[3]`.
+  - Header: `completed:u16, failed_index:u16 (0xFFFF=all ok), failed_ack:u8, diagnostic:u8, reserved:u8[2]`.
+  - Only SWD with swd_flags bit 5 may request flags=0x80. Otherwise send zero. For a terminal wire failure in kind 5, 6, 8 or 9, diagnostic=1 appends exactly twelve bytes after the completed items. This replaces the failed item's unused slot. All other replies retain the v1 layout (diagnostic=0 when a header exists). Never replay on a malformed receipt.
+  `version, stage, request, ack, wait_retries, primary_status, abort_status, abort_ack, restore_status, cleanup_stage, cleanup_status, cleanup_ack`
+  - Version 1. Stage low nibble 1–13 denotes DP, SELECT, CTRL/STAT, AP, IDR, CFG, CSW, TAR, TAR_HIGH, DRW, RDBUFF, sticky error or ABORT. For RDBUFF the high nibble identifies the posted AP register (4–10, zero if unknown). Request includes ORUNDETECT. ACK is the first failing exchange's sample before logical fault conversion. Zero can also indicate no usable sample.
+  - Retries exclude the initial attempt (255 unknown). First DAPABORT and CSW restore use 255 for unattempted, zero for success. Unused ACKs and absent secondary errors are zero. The original error survives cleanup. No target data is appended.
   - On a failed SWD MEM-AP operation (kind 5 or 9), `failed_ack` reports the ACK of the failed transfer when available. Older firmware can return zero even on a target fault. A zero by itself does not identify the wire failure. The status remains authoritative, including when a data parity error follows ACK OK.
   - MEM-AP kinds 5 and 9 check CTRL/STAT after saving CSW, verifying a changed mode and completing data. SWD drains the last posted result through RDBUFF. JTAG already completes APACC. A clean width rejection restores changed CSW without issuing DRW. An uncertain wire failure stops the batch without replay or blind restoration. Re-establish the AP configuration before resuming. Reserve up to 31 SWD transfers for kind 9, and 16 for kind 5 plus any recovery budget.
   - Per-item result: `ack:u8, status:u8, reserved:u8[2], value:u64` (`ack=0` for wire shifts & MEM-AP success; `ack=1` for `kind 6/7/8` success). Empty body on preflight or pin-acquire failure.

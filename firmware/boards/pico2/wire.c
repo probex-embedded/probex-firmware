@@ -238,7 +238,7 @@ bool __not_in_flash_func(probex_swd_sequence)(unsigned bits, bool drive, uint64_
 
 // Queue the request and turnaround together. Only the ACK decides whether
 // to drive the data phase. The shared recovery path handles WAIT/FAULT/ORUN.
-static inline __attribute__((always_inline)) bool exchange(uint8_t request, uint32_t *data, uint8_t *ack)
+static inline __attribute__((always_inline)) bool exchange(uint8_t request, uint32_t *data, uint8_t *ack, uint8_t *retries)
 {
     if (!ack) return false;
     uint32_t dummy = 0;
@@ -248,6 +248,8 @@ static inline __attribute__((always_inline)) bool exchange(uint8_t request, uint
     // Bit n of 0x6996 gives the parity of the four-bit request n.
     unsigned header = 0x81u | (code << 1) | (((0x6996u >> code) & 1u) << 5);
     for (unsigned attempt = 0; attempt < SWD_MAX_ATTEMPTS; ++attempt) {
+        if (retries)
+            *retries = (uint8_t)attempt;
         *ack = 0U;
         if (active != SWD || reset_pending()) return false;
         resume_clock();
@@ -289,16 +291,16 @@ static inline __attribute__((always_inline)) bool exchange(uint8_t request, uint
     return true; // WAIT exhausted, reported through ack.
 }
 
-bool __not_in_flash_func(probex_swd_exchange)(uint8_t request, uint32_t *data, uint8_t *ack)
+bool __not_in_flash_func(probex_swd_exchange)(uint8_t request, uint32_t *data, uint8_t *ack, uint8_t *retries)
 {
-    return exchange(request, data, ack);
+    return exchange(request, data, ack, retries);
 }
 
 bool probex_swd_transfer(uint32_t hz, bool select, uint8_t request, uint32_t *data, uint8_t *ack)
 {
     *ack = 0U;
     if (!probex_swd_start(hz)) return false;
-    bool ok = (!select || swd_wire_select_sequence(rate)) && probex_swd_exchange(request, data, ack);
+    bool ok = (!select || swd_wire_select_sequence(rate)) && probex_swd_exchange(request, data, ack, NULL);
     probex_swd_stop();
     return ok;
 }
@@ -309,7 +311,7 @@ bool __not_in_flash_func(probex_swd_mem_ap_burst)(unsigned words, const uint8_t 
     for (unsigned i = 0; i < words; ++i) {
         uint32_t word = write ? probex_load_le32(write + 4*i) : 0;
         uint8_t ack;
-        if (!exchange(write ? 0xd : 0xf, &word, &ack)) return false;
+        if (!exchange(write ? 0xd : 0xf, &word, &ack, NULL)) return false;
         if (ack != SWD_ACK_OK) {
             *wait = ack == SWD_ACK_WAIT;
             return false;
@@ -509,15 +511,15 @@ bool __not_in_flash_func(pico2_sparse_read)(bool jtag, bool bypass, const uint32
     uint32_t dummy = 0;
     for (unsigned i = 0; i < words; ++i) {
         if ((!i || !(sequential & (1U << (i - 1)))) &&
-            (!exchange(0x0f, &dummy, &ack) || ack != SWD_ACK_OK))
+            (!exchange(0x0f, &dummy, &ack, NULL) || ack != SWD_ACK_OK))
             return false;
         if (sequential & (1U << i)) {
-            if (!exchange(0x0f, &data[i], &ack) || ack != SWD_ACK_OK)
+            if (!exchange(0x0f, &data[i], &ack, NULL) || ack != SWD_ACK_OK)
                 return false;
         } else {
             uint32_t next = addresses[i + 1 == words ? 0 : i + 1];
-            if (!exchange(0x0e, &data[i], &ack) || ack != SWD_ACK_OK ||
-                !exchange(0x05, &next, &ack) || ack != SWD_ACK_OK)
+            if (!exchange(0x0e, &data[i], &ack, NULL) || ack != SWD_ACK_OK ||
+                !exchange(0x05, &next, &ack, NULL) || ack != SWD_ACK_OK)
                 return false;
         }
     }

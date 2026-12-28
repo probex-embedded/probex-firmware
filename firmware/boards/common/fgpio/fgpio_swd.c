@@ -252,12 +252,14 @@ bool probex_swd_sequence(unsigned bits, bool drive, uint64_t tx, uint64_t *rx)
 
 PROBER_DEBUG_RAMFUNC
 static bool swd_exchange_attempts(uint8_t request, uint32_t *data, uint8_t *ack, unsigned idle,
-                                bool lead_idle, unsigned attempts)
+                                bool lead_idle, unsigned attempts, uint8_t *retries)
 {
     *ack = 0U;
     const unsigned period = s_swd_period;
     bool ok = period != 0U;
     for (unsigned attempt = 0; ok && attempt < attempts; ++attempt) {
+        if (retries)
+            *retries = (uint8_t)attempt;
         if (s_fgpio_swd_fast) {
             *ack = 0U; /* Ownership can be lost between WAIT retries. */
             const uint32_t irq = fgpio_irq_mask();
@@ -275,12 +277,12 @@ static bool swd_exchange_attempts(uint8_t request, uint32_t *data, uint8_t *ack,
 
 static bool swd_exchange(uint8_t request, uint32_t *data, uint8_t *ack, unsigned idle)
 {
-    return swd_exchange_attempts(request, data, ack, idle, false, SWD_MAX_ATTEMPTS);
+    return swd_exchange_attempts(request, data, ack, idle, false, SWD_MAX_ATTEMPTS, NULL);
 }
 
-bool probex_swd_exchange(uint8_t request, uint32_t *data, uint8_t *ack)
+bool probex_swd_exchange(uint8_t request, uint32_t *data, uint8_t *ack, uint8_t *retries)
 {
-    return swd_exchange(request, data, ack, 1U);
+    return swd_exchange_attempts(request, data, ack, 1U, false, SWD_MAX_ATTEMPTS, retries);
 }
 
 static bool swd_select(unsigned period)
@@ -327,7 +329,7 @@ bool swd_burst_retry(uint8_t request, uint32_t *data, uint8_t ack, bool *wait)
         swd_wire_finish(s_swd_period, request, data, ack, 1U);
     fgpio_irq_restore(irq);
     if (!complete || ack != SWD_ACK_WAIT ||
-        !swd_exchange_attempts(request, data, &ack, 1U, false, SWD_MAX_ATTEMPTS - 1U))
+        !swd_exchange_attempts(request, data, &ack, 1U, false, SWD_MAX_ATTEMPTS - 1U, NULL))
         return false;
     *wait = ack == SWD_ACK_WAIT;
     return ack == SWD_ACK_OK;
@@ -432,7 +434,7 @@ bool probex_swd_mem_ap_burst(unsigned words, const uint8_t *write_data, uint8_t 
             uint32_t data = write_data ? probex_load_le32(write_data + 4U * i) : 0U;
             uint8_t ack;
             /* Clock the preceding transfer's idle bit with this request. */
-            if (!swd_exchange_attempts(request, &data, &ack, i + 1U == words, i != 0U, SWD_MAX_ATTEMPTS))
+            if (!swd_exchange_attempts(request, &data, &ack, i + 1U == words, i != 0U, SWD_MAX_ATTEMPTS, NULL))
                 return false;
             if (ack != SWD_ACK_OK) {
                 *wait = ack == SWD_ACK_WAIT;
