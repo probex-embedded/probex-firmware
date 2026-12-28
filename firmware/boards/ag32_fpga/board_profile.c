@@ -509,8 +509,9 @@ bool probex_swd_transfer(uint32_t hz, bool select_swd, uint8_t request, uint32_t
     return probex_swd_exchange(request, data, ack);
 }
 
-bool probex_swd_mem_ap_burst(unsigned words, const uint8_t *write_data, uint8_t *read_data)
+bool probex_swd_mem_ap_burst(unsigned words, const uint8_t *write_data, uint8_t *read_data, bool *wait)
 {
+    *wait = false;
     if (s_board.link != AG32_LINK_SWD || words == 0U) {
         return false;
     }
@@ -578,10 +579,14 @@ bool probex_swd_mem_ap_burst(unsigned words, const uint8_t *write_data, uint8_t 
     return true;
 }
 
-bool probex_swd_window_word(uint8_t request, uint32_t *data)
+bool probex_swd_window_word(uint8_t request, uint32_t *data, bool *wait)
 {
+    *wait = false;
     uint8_t ack = 0U;
-    return probex_swd_exchange(request, data, &ack) && (ack == 1U);
+    if (!probex_swd_exchange(request, data, &ack))
+        return false;
+    *wait = ack == 2U;
+    return ack == 1U;
 }
 
 /* =========================================================================

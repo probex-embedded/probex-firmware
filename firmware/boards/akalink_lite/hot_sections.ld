@@ -44,7 +44,7 @@
         *(.text.rd_rtt_read_and_check .text.emit_periodic_memory_region_dump_chunk)
         *(.text.tunnel_riscv_debug_any_stream_active .text.trv_discard_sample_prefetch)
         *(.text.tunnel_reset_owned .text.is_recovery_takeover .text.jtag_paced_capture)
-        *(.text.dap_word)
+        *(.text.dap_word .text.dap_word_checked .text.abort_block_wait)
         *(.text.arm_dap_close_batch .text.arm_dap_finish_batch .text.arm_dap_sample_flush)
         *(.text.arm_dap_sample_end .text.tunnel_arm_memory_queued .text.probex_stream_unregister)
         *(.text.resume_deferred_cdc_out .text.finish_deferred_mode .text.uart_collect_line_errors)

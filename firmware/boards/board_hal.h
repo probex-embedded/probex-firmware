@@ -473,7 +473,7 @@ void probex_swd_stop(void);
  */
 bool probex_swd_sequence(unsigned bits, bool drive, uint64_t tx, uint64_t *rx);
 #ifdef PROBEX_SWD_WINDOW_30
-bool probex_swd_window_word(uint8_t request, uint32_t *data);
+bool probex_swd_window_word(uint8_t request, uint32_t *data, bool *wait);
 #endif
 #ifdef PROBEX_ARM_FAST_IR
 bool probex_arm_jtag_fast_ir_available(void);
@@ -500,9 +500,10 @@ bool probex_swd_transfer(uint32_t hz, bool select_swd, uint8_t request, uint32_t
  * @param[in] words Number of consecutive 32-bit transfers.
  * @param[in] write_data Little-endian write data or NULL. Four-byte aligned unless arm_mem_burst_all_rates is set.
  * @param[out] read_data Buffer of at least four bytes per word for a read. Unused for a write.
+ * @param[out] wait Set only for a confirmed WAIT after all retries. Opaque failures leave it false.
  * @return true when the burst completes. A failed write can leave a partial transfer.
  */
-bool probex_swd_mem_ap_burst(unsigned words, const uint8_t *write_data, uint8_t *read_data);
+bool probex_swd_mem_ap_burst(unsigned words, const uint8_t *write_data, uint8_t *read_data, bool *wait);
 /** Optional board fast path for an Arm RTT read window or an all-rate MEM-AP window.
  * The board implementation owns AP_TAR setup and the final RDBUFF drain.
  * @param[in] address Four-byte-aligned target address of the first word.

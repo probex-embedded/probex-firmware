@@ -134,7 +134,7 @@ static probex_status_t handle_get_dfp_caps(const probex_session_t *session, cons
     return PROBER_STATUS_OK;
 }
 
-static bool dfp_needs_jtag_dap(uint8_t kind)
+static bool dfp_logical_dap(uint8_t kind)
 {
     return kind == ARM_DFP_OP_MEM_AP || kind == ARM_DFP_OP_REG_ACCESS ||
         kind == ARM_DFP_OP_APV2 || kind == ARM_DFP_OP_EXT_MEM;
@@ -258,9 +258,9 @@ static probex_status_t parse_dfp_batch(const tunnel_frame_t *request, unsigned c
         default:
             return PROBER_STATUS_INVALID_ARGUMENT;
         }
-        if (jtag && dfp_needs_jtag_dap(kind)) {
+        if (jtag && dfp_logical_dap(kind)) {
             op->clocks = (op->clocks / ARM_DAP_BATCH_TRANSFER_CLOCKS) * transfer_clocks;
-        } else if (!jtag && dfp_needs_jtag_dap(kind) &&
+        } else if (!jtag && dfp_logical_dap(kind) &&
                    (kind != ARM_DFP_OP_REG_ACCESS || (at[0] & 1U))) {
             op->clocks += ARM_DAP_BATCH_TRANSFER_CLOCKS;
         }
@@ -346,7 +346,7 @@ static probex_status_t check_dfp_jtag_batch(const arm_dfp_op_t *ops, unsigned co
     jtag_tap_state_t state = arm_jtag_raw_state();
     for (unsigned i = 0U; i < count; ++i) {
         const arm_dfp_op_t *op = &ops[i];
-        if (dfp_needs_jtag_dap(op->kind)) {
+        if (dfp_logical_dap(op->kind)) {
             if (!attached)
                 return PROBER_STATUS_NOT_CONFIGURED;
             if (state != JTAG_TAP_RUN_TEST_IDLE)
@@ -639,6 +639,9 @@ static probex_status_t handle_execute_dap_batch(const probex_session_t *session,
     if (!jtag)
         arm_jtag_forget();
     const uint64_t started = probex_pal_cycles_now();
+    /* Raw transfers and SWJ sequences own their line state. Only a
+     * fully drained logical batch can use the board's bounded park. */
+    bool drained = true;
     unsigned completed = 0U;
     uint8_t ack = 0U;
 #ifdef PROBEX_ARM_MEM_PIPELINE
@@ -677,12 +680,14 @@ static probex_status_t handle_execute_dap_batch(const probex_session_t *session,
                 status = dfp_wire_safety();
             if (status == PROBER_STATUS_OK && completed + 1U == count)
                 status = arm_dap_mem_run_end(&run);
+            receipt.ack = run.failed_ack;
             value = word;
         } else
 #endif
         status = jtag && (op->kind == ARM_DFP_OP_JTAG || op->kind == ARM_DFP_OP_SWJ_OUT)
             ? execute_dfp_jtag_op(op, hz, attached, &value)
             : execute_dfp_dap_op(op, jtag, &receipt, &value);
+        drained = drained && dfp_logical_dap(op->kind) && !receipt.continued;
         ack = receipt.ack;
         if (status != PROBER_STATUS_OK && !receipt.continued)
             break;
@@ -699,8 +704,10 @@ static probex_status_t handle_execute_dap_batch(const probex_session_t *session,
             status = cleanup;
     }
 #endif
-    if (!attached)
-        stop_dfp_wire(jtag);
+    if (!jtag)
+        arm_dap_end_swd(drained && status == PROBER_STATUS_OK);
+    else if (!attached)
+        stop_dfp_wire(true);
     else if (status != PROBER_STATUS_OK && status != PROBER_STATUS_TIMEOUT && status != PROBER_STATUS_UNAVAILABLE)
         debug_transport_release();
 
@@ -1278,7 +1285,7 @@ close_batch:
         if (restore != PROBER_STATUS_OK)
             status = restore;
         if (!jtag)
-            probex_swd_stop();
+            arm_dap_end_swd(status == PROBER_STATUS_OK && !window.failed);
     }
     arm_dap_close_batch();
     reply->status = (uint8_t)status;

@@ -792,7 +792,7 @@ Layout: `version:u8(1), max_ops:u8(16), reserved:u16(0), swd_flags:u16, jtag_fla
 
 - **Response (8 B header + `completed` × 12 B)**:
   - Header: `completed:u16, failed_index:u16 (0xFFFF=all ok), failed_ack:u8, reserved:u8[3]`.
-  - On a failed extended MEM-AP operation (kind 9), `failed_ack` reports the ACK of the failed transfer when available. Older firmware can return zero even on a target fault. A zero by itself does not identify the wire failure. The status remains authoritative, including when a data parity error follows ACK OK.
+  - On a failed SWD MEM-AP operation (kind 5 or 9), `failed_ack` reports the ACK of the failed transfer when available. Older firmware can return zero even on a target fault. A zero by itself does not identify the wire failure. The status remains authoritative, including when a data parity error follows ACK OK.
   - MEM-AP kinds 5 and 9 check CTRL/STAT after saving CSW, verifying a changed mode and completing data. SWD drains the last posted result through RDBUFF. JTAG already completes APACC. A clean width rejection restores changed CSW without issuing DRW. An uncertain wire failure stops the batch without replay or blind restoration. Re-establish the AP configuration before resuming. Reserve up to 31 SWD transfers for kind 9, and 16 for kind 5 plus any recovery budget.
   - Per-item result: `ack:u8, status:u8, reserved:u8[2], value:u64` (`ack=0` for wire shifts & MEM-AP success; `ack=1` for `kind 6/7/8` success). Empty body on preflight or pin-acquire failure.
 - **Execution Semantics**:

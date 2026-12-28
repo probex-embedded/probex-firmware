@@ -1086,7 +1086,7 @@ probex_status_t tunnel_arm_native_handle(const probex_session_t *session,
     if (apv2)
         set_cleanup(&access, arm_dap_apv2_close(&access.window));
     if (apv2 && !jtag)
-        probex_swd_stop();
+        arm_dap_end_swd(status == PROBER_STATUS_OK && access.cleanup == PROBER_STATUS_OK && !access.window.failed);
     else
         arm_dap_close_batch();
 

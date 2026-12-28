@@ -126,6 +126,7 @@ typedef struct {
     bool swd_overrun;
     bool restore;
     bool tar_valid;
+    uint8_t failed_ack;
 } arm_dap_mem_run_t;
 probex_status_t arm_dap_mem_run_begin(arm_dap_mem_run_t *run, bool jtag, uint8_t ap);
 probex_status_t arm_dap_mem_run_word(arm_dap_mem_run_t *run, uint32_t address, bool read, uint32_t *value);
@@ -192,6 +193,8 @@ probex_status_t arm_dap_window_read(unsigned offset, uint32_t *value, const uint
  * @return Status of the SELECT write.
  */
 probex_status_t arm_dap_window_end(void);
+/** End a standalone SWD transaction. Only drained managed operations may park SWCLK. */
+void arm_dap_end_swd(bool drained);
 /** Close the retained memory batch and release its link state. */
 void arm_dap_close_batch(void);
 /** Close a successful drained memory batch, allowing the board to briefly park the link. */

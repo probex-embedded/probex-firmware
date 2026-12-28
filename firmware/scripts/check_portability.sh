@@ -253,7 +253,7 @@ void probex_swd_stop(void) {}
 bool probex_swd_exchange(uint8_t r, uint32_t *d, uint8_t *a) { (void)r; (void)d; (void)a; return false; }
 bool probex_swd_sequence(unsigned bits, bool drive, uint64_t tx, uint64_t *rx) { (void)bits; (void)drive; (void)tx; (void)rx; return false; }
 bool probex_swd_transfer(uint32_t hz, bool s, uint8_t r, uint32_t *d, uint8_t *a) { (void)hz; (void)s; (void)r; (void)d; (void)a; return false; }
-bool probex_swd_mem_ap_burst(unsigned w, const uint8_t *wd, uint8_t *rd) { (void)w; (void)wd; (void)rd; return false; }
+bool probex_swd_mem_ap_burst(unsigned w, const uint8_t *wd, uint8_t *rd, bool *wait) { (void)w; (void)wd; (void)rd; *wait = false; return false; }
 bool probex_wire_arm_jtag_active(void) { return false; }
 bool probex_wire_arm_jtag_start(uint32_t hz) { (void)hz; return false; }
 void probex_wire_arm_jtag_stop(void) {}
@@ -536,7 +536,7 @@ gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-
     src/jtag/jtag_tap.c -o "${WORK}/arm_dfp_batch_test"
 "${WORK}/arm_dfp_batch_test"
 gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
-    -DPROBEX_ARM_MEM_PIPELINE=1 -DPROBEX_ENABLE_ARM_NATIVE_DEBUG=1 "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" \
+    -DPROBEX_ARM_MEM_PIPELINE=1 -DPROBEX_SWD_WINDOW_30=1 -DPROBEX_ENABLE_ARM_NATIVE_DEBUG=1 "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" \
     tests/arm_dfp_batch_test.c src/target/arm_dap.c src/protocol/tunnel_arm_native.c src/jtag/jtag_tap.c -o "${WORK}/arm_core_apv2_test"
 "${WORK}/arm_core_apv2_test"
 gcc -DPROBEX_ENABLE_ARM=1 -DPROBEX_ENABLE_ARM_NATIVE_DEBUG=1 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \

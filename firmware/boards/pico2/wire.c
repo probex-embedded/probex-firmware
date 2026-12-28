@@ -248,7 +248,7 @@ static inline __attribute__((always_inline)) bool exchange(uint8_t request, uint
     // Bit n of 0x6996 gives the parity of the four-bit request n.
     unsigned header = 0x81u | (code << 1) | (((0x6996u >> code) & 1u) << 5);
     for (unsigned attempt = 0; attempt < SWD_MAX_ATTEMPTS; ++attempt) {
-        *ack = SWD_NO_ACK;
+        *ack = 0U;
         if (active != SWD || reset_pending()) return false;
         resume_clock();
         pio_sm_put(pio0, SM, swd_header(8, true));
@@ -296,19 +296,24 @@ bool __not_in_flash_func(probex_swd_exchange)(uint8_t request, uint32_t *data, u
 
 bool probex_swd_transfer(uint32_t hz, bool select, uint8_t request, uint32_t *data, uint8_t *ack)
 {
+    *ack = 0U;
     if (!probex_swd_start(hz)) return false;
     bool ok = (!select || swd_wire_select_sequence(rate)) && probex_swd_exchange(request, data, ack);
     probex_swd_stop();
     return ok;
 }
 
-bool __not_in_flash_func(probex_swd_mem_ap_burst)(unsigned words, const uint8_t *write, uint8_t *read)
+bool __not_in_flash_func(probex_swd_mem_ap_burst)(unsigned words, const uint8_t *write, uint8_t *read, bool *wait)
 {
+    *wait = false;
     for (unsigned i = 0; i < words; ++i) {
         uint32_t word = write ? probex_load_le32(write + 4*i) : 0;
         uint8_t ack;
-        if (!(write ? exchange(0xd, &word, &ack) : exchange(0xf, &word, &ack)) || ack != SWD_ACK_OK)
+        if (!exchange(write ? 0xd : 0xf, &word, &ack)) return false;
+        if (ack != SWD_ACK_OK) {
+            *wait = ack == SWD_ACK_WAIT;
             return false;
+        }
         if (read) probex_store_le32(read + 4*i, word);
     }
     return true;

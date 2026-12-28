@@ -296,7 +296,7 @@ static bool swd_select(unsigned period)
 
 bool probex_swd_transfer(uint32_t hz, bool select_swd, uint8_t request, uint32_t *data, uint8_t *ack)
 {
-    *ack = SWD_NO_ACK;
+    *ack = 0U;
     if (!probex_swd_start(hz))
         return false;
     /* Standalone register accesses keep eight idle clocks before releasing
@@ -307,6 +307,7 @@ bool probex_swd_transfer(uint32_t hz, bool select_swd, uint8_t request, uint32_t
     if (select_swd && (request & 15U) == SWD_REQ_READ && (!ok || *ack != SWD_ACK_OK) &&
         !probex_usb_protocol_reset_pending()) {
         probex_swd_stop();
+        *ack = 0U;
         ok = probex_swd_start(hz) && swd_select(s_swd_period) && swd_exchange(request, data, ack, 8U);
     }
     probex_swd_stop();
@@ -315,26 +316,21 @@ bool probex_swd_transfer(uint32_t hz, bool select_swd, uint8_t request, uint32_t
 
 /* The caller has already clocked the ACK, including write turnaround. */
 static inline __attribute__((always_inline))
-bool swd_burst_retry(uint8_t request, uint32_t *data, uint8_t ack, unsigned idle)
+bool swd_burst_retry(uint8_t request, uint32_t *data, uint8_t ack, bool *wait)
 {
-    const bool read = (request & SWD_REQ_READ) != 0U;
     const uint32_t irq = fgpio_irq_mask();
     if (g_fgpio_debug_owner != fgpio_debug_swd || probex_usb_protocol_reset_pending()) {
         fgpio_irq_restore(irq);
         return false;
     }
-    if (ack != SWD_ACK_WAIT && ack != SWD_ACK_FAULT) {
-        (void)swd_wire_phase(s_swd_period, read ? 34U : 33U, false, 0U, NULL, NULL);
-        fgpio_irq_restore(irq);
-        return false;
-    }
-    if (read)
-        (void)swd_wire_phase(s_swd_period, 1U, false, 0U, NULL, NULL);
-    (void)swd_wire_phase(s_swd_period, 8U, true, 0U, NULL, NULL);
+    const bool complete = ack != SWD_ACK_OK &&
+        swd_wire_finish(s_swd_period, request, data, ack, 1U);
     fgpio_irq_restore(irq);
-    return ack == SWD_ACK_WAIT &&
-        swd_exchange_attempts(request, data, &ack, idle, false, SWD_MAX_ATTEMPTS - 1U) &&
-        ack == SWD_ACK_OK;
+    if (!complete || ack != SWD_ACK_WAIT ||
+        !swd_exchange_attempts(request, data, &ack, 1U, false, SWD_MAX_ATTEMPTS - 1U))
+        return false;
+    *wait = ack == SWD_ACK_WAIT;
+    return ack == SWD_ACK_OK;
 }
 
 typedef unsigned (*swd_clock_words_fn)(unsigned *remaining, uintptr_t buffer, uint32_t ticks);
@@ -366,7 +362,8 @@ static inline unsigned swd_header_transitions(unsigned request)
     return (header ^ (header << 1U)) >> 1U;
 }
 
-static bool swd_mem_ap_burst(uint8_t request, unsigned words, const uint8_t *write_data, uint8_t *read_data)
+static bool swd_mem_ap_burst(uint8_t request, unsigned words, const uint8_t *write_data,
+                             uint8_t *read_data, bool *wait)
 {
     const bool write = write_data != NULL;
     const unsigned half = g_fgpio_debug_ticks;
@@ -396,7 +393,7 @@ static bool swd_mem_ap_burst(uint8_t request, unsigned words, const uint8_t *wri
             return false;
         }
         uint32_t value = write ? probex_load_le32((const uint8_t *)buffer) : 0U;
-        if (!swd_burst_retry(request, &value, (uint8_t)ack, 1U))
+        if (!swd_burst_retry(request, &value, (uint8_t)ack, wait))
             return false;
         if (!write)
             probex_store_le32((uint8_t *)buffer, value);
@@ -407,19 +404,21 @@ static bool swd_mem_ap_burst(uint8_t request, unsigned words, const uint8_t *wri
 }
 
 #ifdef PROBEX_SWD_WINDOW_30
-bool probex_swd_window_word(uint8_t request, uint32_t *data)
+bool probex_swd_window_word(uint8_t request, uint32_t *data, bool *wait)
 {
+    *wait = false;
     if (!s_swd_period || g_fgpio_debug_ticks != 6U)
         return false;
     uint8_t *bytes = (uint8_t *)data;
-    return (request & SWD_REQ_READ) ? swd_mem_ap_burst(request, 1U, NULL, bytes)
-                                    : swd_mem_ap_burst(request, 1U, bytes, NULL);
+    return (request & SWD_REQ_READ) ? swd_mem_ap_burst(request, 1U, NULL, bytes, wait)
+                                    : swd_mem_ap_burst(request, 1U, bytes, NULL, wait);
 }
 #endif
 
 PROBER_DEBUG_RAMFUNC
-bool probex_swd_mem_ap_burst(unsigned words, const uint8_t *write_data, uint8_t *read_data)
+bool probex_swd_mem_ap_burst(unsigned words, const uint8_t *write_data, uint8_t *read_data, bool *wait)
 {
+    *wait = false;
     if (s_swd_period == 0U)
         return words == 0U;
 
@@ -433,15 +432,18 @@ bool probex_swd_mem_ap_burst(unsigned words, const uint8_t *write_data, uint8_t 
             uint32_t data = write_data ? probex_load_le32(write_data + 4U * i) : 0U;
             uint8_t ack;
             /* Clock the preceding transfer's idle bit with this request. */
-            if (!swd_exchange_attempts(request, &data, &ack, i + 1U == words, i != 0U, SWD_MAX_ATTEMPTS) ||
-                ack != SWD_ACK_OK)
+            if (!swd_exchange_attempts(request, &data, &ack, i + 1U == words, i != 0U, SWD_MAX_ATTEMPTS))
                 return false;
+            if (ack != SWD_ACK_OK) {
+                *wait = ack == SWD_ACK_WAIT;
+                return false;
+            }
             if (!write_data)
                 probex_store_le32(read_data + 4U * i, data);
         }
         return true;
     }
-    return swd_mem_ap_burst(write_data ? 0x0dU : 0x0fU, words, write_data, read_data);
+    return swd_mem_ap_burst(write_data ? 0x0dU : 0x0fU, words, write_data, read_data, wait);
 }
 
 bool probex_board_swd_prepare_clock(uint32_t hz)

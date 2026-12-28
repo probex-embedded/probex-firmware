@@ -635,8 +635,9 @@ static bool swd_fixed_recover(uint8_t request, uint32_t *data, uint8_t *ack)
 #ifdef PROBEX_SWD_WINDOW_30
 /* Reuse the qualified burst kernels for a single aligned BD or DP word.
  * Recover only the interrupted packet, never replay a completed selector. */
-bool probex_swd_window_word(uint8_t request, uint32_t *data)
+bool probex_swd_window_word(uint8_t request, uint32_t *data, bool *wait)
 {
+    *wait = false;
     const unsigned header = swd_header(request);
     const unsigned transitions = (header ^ (header << 1U)) & 0xfeU;
     unsigned remaining = 1U;
@@ -644,7 +645,12 @@ bool probex_swd_window_word(uint8_t request, uint32_t *data)
     const bool write = !(request & SWD_REQ_READ);
     if (s_swd_hz != 30000000U || !swd_fixed_slice(&remaining, (uintptr_t)data, write, transitions, &ack))
         return false;
-    return !remaining || (swd_fixed_recover(request, data, &ack) && ack == SWD_ACK_OK);
+    if (!remaining)
+        return true;
+    if (!swd_fixed_recover(request, data, &ack))
+        return false;
+    *wait = ack == SWD_ACK_WAIT;
+    return ack == SWD_ACK_OK;
 }
 #endif
 
@@ -662,7 +668,7 @@ static inline bool swd_batch_write_enabled(bool fixed, bool batch_rate)
 #endif
 }
 
-static bool hslink_swd_drw_burst(unsigned words, const uint8_t *write, uint8_t *read, bool fixed)
+static bool hslink_swd_drw_burst(unsigned words, const uint8_t *write, uint8_t *read, bool fixed, bool *wait)
 {
     uintptr_t buffer = (uintptr_t)(write ? write : read);
     const uint8_t request = write ? 0x0dU : 0x0fU;
@@ -709,8 +715,12 @@ static bool hslink_swd_drw_burst(unsigned words, const uint8_t *write, uint8_t *
         words -= completed;
         if (remaining) {
             uint32_t value = write ? probex_load_le32((const uint8_t *)buffer) : 0U;
-            if (!swd_fixed_recover(request, &value, &ack) || ack != SWD_ACK_OK)
+            if (!swd_fixed_recover(request, &value, &ack))
                 return false;
+            if (ack != SWD_ACK_OK) {
+                *wait = ack == SWD_ACK_WAIT;
+                return false;
+            }
             if (!write)
                 probex_store_le32((uint8_t *)buffer, value);
             buffer += 4U;
@@ -720,8 +730,9 @@ static bool hslink_swd_drw_burst(unsigned words, const uint8_t *write, uint8_t *
     return true;
 }
 
-bool probex_swd_mem_ap_burst(unsigned words, const uint8_t *write, uint8_t *read)
+bool probex_swd_mem_ap_burst(unsigned words, const uint8_t *write, uint8_t *read, bool *wait)
 {
+    *wait = false;
     if (words && !write && !read)
         return false;
     /* Single words also prime and drain the posted AP pipeline. Use the
@@ -733,12 +744,16 @@ bool probex_swd_mem_ap_burst(unsigned words, const uint8_t *write, uint8_t *read
     const bool batch_read = !write && batch_rate;
     const bool batch_write = write && swd_batch_write_enabled(fixed, batch_rate);
     if (words > 1U && (fixed || batch_read || (batch_write && ((uintptr_t)write & 3U) == 0U)))
-        return hslink_swd_drw_burst(words, write, read, fixed);
+        return hslink_swd_drw_burst(words, write, read, fixed, wait);
     for (unsigned i = 0U; i < words; ++i) {
         uint32_t data = write ? probex_load_le32(write + i * 4U) : 0U;
         uint8_t ack;
-        if (!swd_exchange(write ? 0x0dU : 0x0fU, &data, &ack, 1U, SWD_MAX_ATTEMPTS) || ack != SWD_ACK_OK)
+        if (!swd_exchange(write ? 0x0dU : 0x0fU, &data, &ack, 1U, SWD_MAX_ATTEMPTS))
             return false;
+        if (ack != SWD_ACK_OK) {
+            *wait = ack == SWD_ACK_WAIT;
+            return false;
+        }
         if (!write)
             probex_store_le32(read + i * 4U, data);
     }
@@ -747,14 +762,16 @@ bool probex_swd_mem_ap_burst(unsigned words, const uint8_t *write, uint8_t *read
 
 bool probex_swd_transfer(uint32_t hz, bool select_swd, uint8_t request, uint32_t *data, uint8_t *ack)
 {
-    *ack = SWD_NO_ACK;
+    *ack = 0U;
     if (!probex_swd_start(hz))
         return false;
     bool ok = (!select_swd || swd_wire_select_sequence(s_swd_half)) && swd_exchange(request, data, ack, 8U, SWD_MAX_ATTEMPTS);
     /* Re-select only for DPIDR. AP requests may have side effects. */
     if (select_swd && (request & 15U) == SWD_REQ_READ && (!ok || *ack != SWD_ACK_OK) &&
-        scan_active())
+        scan_active()) {
+        *ack = 0U;
         ok = swd_wire_select_sequence(s_swd_half) && swd_exchange(request, data, ack, 8U, SWD_MAX_ATTEMPTS);
+    }
     const uint32_t irq = disable_global_irq(CSR_MSTATUS_MIE_MASK);
     if (ok && *ack == SWD_ACK_OK) {
         hslink_swd_finish_memory();

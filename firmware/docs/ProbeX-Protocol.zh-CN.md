@@ -788,7 +788,7 @@ WCH 主机按接口能力位启用原生事务和停机采集（位 60–63）�
 
 - **响应格式（8 B 头 + `completed` × 12 B）**：
   - 响应头：`completed:u16, failed_index:u16 (0xFFFF=全成), failed_ack:u8, reserved:u8[3]`；
-  - 扩展 MEM-AP 操作（类型 9）失败时，固件有 ACK 信息就通过 `failed_ack` 返回。旧固件遇到目标 FAULT 也可能填零，不能仅凭零值判断总线故障。以状态码为准，即使 ACK 为 OK，后续数据校验仍可能失败。
+  - SWD MEM-AP 操作（类型 5 或 9）失败时，固件有 ACK 信息就通过 `failed_ack` 返回。旧固件遇到目标 FAULT 也可能填零，不能仅凭零值判断总线故障。以状态码为准，即使 ACK 为 OK，后续数据校验仍可能失败。
   - 类型 5 和 9 在保存 CSW、核验变更后的模式及完成数据传输时检查 CTRL/STAT。SWD 通过 RDBUFF 取回最后的挂起结果，JTAG 已完成 APACC。正常读回但位宽不支持时恢复已修改的 CSW，不发 DRW。链路结果不确定时立即停止，不重放、不盲写恢复值。继续前应重新建立 AP 配置。SWD 类型 9 最多预留 31 次传输，类型 5 预留 16 次并另计故障恢复预算。
   - 每项结果：`ack:u8, status:u8, reserved:u8[2], value:u64`（位流与 MEM-AP 成功 `ack=0`，`kind 6/7/8` 成功 `ack=1`）。前置校验或线端获取失败时 Body 为空。
 - **关键语义**：
