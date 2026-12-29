@@ -757,9 +757,19 @@ static probex_status_t handle_execute_dap_batch(const probex_session_t *session,
             status = cleanup;
     }
 #endif
-    if (!jtag)
-        arm_dap_end_swd(drained && status == PROBER_STATUS_OK);
-    else if (!attached)
+    if (!jtag) {
+        /* ADIv5/6 B4.1.1 (see end_swd). Only the final operation determines
+         * whether we owe idle clocks. SWJ_OUT and SWD_IN are exact bit
+         * sequences. TARGETSEL includes the identity reads and SELECT,
+         * so the tail belongs after SELECT, never in the no-ACK slot. */
+        const uint8_t last = ops[count - 1U].kind;
+        const bool packet = dfp_logical_dap(last) || last == ARM_DFP_OP_DAP ||
+                            last == ARM_DFP_OP_TARGET_SELECT;
+        if (status == PROBER_STATUS_OK && packet && !drained)
+            arm_dap_release_packet();
+        else
+            arm_dap_end_swd(status == PROBER_STATUS_OK && drained);
+    } else if (!attached)
         stop_dfp_wire(true);
     else if (status != PROBER_STATUS_OK && status != PROBER_STATUS_TIMEOUT && status != PROBER_STATUS_UNAVAILABLE)
         debug_transport_release();
@@ -1355,8 +1365,11 @@ close_batch:
             status = restore;
         if (!jtag)
             arm_dap_end_swd(status == PROBER_STATUS_OK && !window.failed);
+    } else if (!jtag && status == PROBER_STATUS_OK) {
+        arm_dap_release_batch();
+    } else {
+        arm_dap_close_batch();
     }
-    arm_dap_close_batch();
     reply->status = (uint8_t)status;
     return status;
 }
@@ -1382,6 +1395,7 @@ static probex_status_t handle_swo(const probex_session_t *session, const tunnel_
 
 probex_status_t tunnel_arm_handle(probex_session_t *session, const tunnel_frame_t *request, tunnel_reply_t *reply)
 {
+    g_arm_swd_error.sampled = false;
     const uint8_t opcode = request->opcode;
 #ifdef PROBEX_ENABLE_GPIO_TUNNEL
     if (opcode == ARM_OP_STRICT_DUMP && g_probex_gpio_leased != 0U)

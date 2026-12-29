@@ -45,6 +45,7 @@ static probex_board_info_t s_board_info = {
     .cjtag_supported = PROBEX_ENABLE_CJTAG != 0,
     .wch_transports_supported = true,
     .swd_burst_irq_safe = true,
+    .swd_packet_idle_cycles = 1U,
     .arm_core_banked_reads = true,
     .finish_swd_memory = hslink_swd_finish_memory,
     .paced_jtag_word_batch = true,

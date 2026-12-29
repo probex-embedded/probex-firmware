@@ -12,7 +12,7 @@ static struct {
     bool drive;
     uint32_t tx;
     bool capture;
-} phases[2];
+} phases[3];
 
 static const uint64_t samples = UINT64_C(0x96badc1f82345678);
 static unsigned phase_count;
@@ -27,7 +27,7 @@ static uint32_t packet_data;
 
 static bool check_write_phase(unsigned bits, bool drive, uint32_t tx, uint32_t *capture)
 {
-    enum { header, turnaround_ack, data_or_idle };
+    enum { header, turnaround_ack, data_or_idle, reset_high, reset_tail };
     switch (packet_phase) {
     case header:
         assert(bits == 8U && drive && tx == 0xbbU && !capture);
@@ -48,10 +48,20 @@ static bool check_write_phase(unsigned bits, bool drive, uint32_t tx, uint32_t *
             assert(bits == 8U && drive && tx == 0U);
         } else {
             assert(bits == 33U && !drive);
+            packet_phase = reset_high;
+            break;
         }
         packet_phase = header;
         break;
     }
+    case reset_high:
+        assert(bits == 32U && drive && tx == UINT32_MAX);
+        packet_phase = reset_tail;
+        break;
+    case reset_tail:
+        assert(bits == 32U && drive && tx == 0x00ffffffU);
+        packet_phase = header;
+        break;
     default:
         assert(false);
     }
@@ -77,7 +87,7 @@ bool swd_wire_phase(unsigned period, unsigned bits, bool drive, uint32_t tx,
         assert(period == 3U && prefix == NULL);
         return check_write_phase(bits, drive, tx, capture);
     }
-    assert(period == 3U && bits >= 1U && bits <= 32U && prefix == NULL);
+    assert(period == 3U && bits >= 1U && bits <= 34U && prefix == NULL);
     assert(phase_count < sizeof(phases) / sizeof(phases[0]));
     const unsigned index = phase_count++;
     phases[index].bits = bits;
@@ -145,6 +155,23 @@ int main(void)
         phase_count = 0U;
         assert(!swd_wire_packet(3U, SWD_REQ_READ, &word, &ack, 1U, false));
         assert(phase_count == i && ack == 0U);
+    }
+    /* No reset drive until a possible read response has fully retired. */
+    for (unsigned ack = 0U; ack < 8U; ++ack) {
+        if (ack == SWD_ACK_OK || ack == SWD_ACK_WAIT || ack == SWD_ACK_FAULT)
+            continue;
+        for (unsigned failure = 0; failure <= 3U; ++failure) {
+            phase_count = 0;
+            fail_phase = failure;
+            uint32_t word = UINT32_MAX;
+            assert(swd_wire_finish(3U, SWD_REQ_READ, &word, ack, 1U) == !failure);
+            assert(phase_count == (failure ? failure : 3U) && word == UINT32_MAX);
+            assert(phases[0].bits == 34U && !phases[0].drive);
+            if (phase_count >= 2U)
+                assert(phases[1].drive && phases[1].bits == 32U && phases[1].tx == UINT32_MAX);
+            if (phase_count == 3U)
+                assert(phases[2].drive && phases[2].bits == 32U && phases[2].tx == 0x00ffffffU);
+        }
     }
     const uint8_t wait_ok[] = {SWD_ACK_WAIT, SWD_ACK_OK};
     const uint8_t fault[] = {SWD_ACK_FAULT};

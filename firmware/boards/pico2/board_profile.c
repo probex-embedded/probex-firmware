@@ -26,6 +26,7 @@ static const probex_board_info_t info = {
     .arm_jtag_clock_bitmap_word3 = (1U << 5) | (1U << 11),
     .target_reset_supported = true,
     .dmi_41_variable_idle = true,
+    .swd_packet_idle_cycles = 8U,
     .arm_core_banked_reads = true,
     .swd_burst_irq_safe = true,
 };

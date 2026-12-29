@@ -23,6 +23,7 @@ void tunnel_reset_poll(void) {}
 void tunnel_reset_takeover(const tunnel_frame_t *r) { (void)r; }
 bool tunnel_reset_request_allowed(const tunnel_frame_t *r) { (void)r; return true; }
 void arm_dap_close_batch(void) {}
+void arm_dap_release_batch(void) {}
 void arm_jtag_forget(void) {}
 void arm_dap_finish_batch(void) {}
 

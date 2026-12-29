@@ -51,6 +51,17 @@
  * conservatively by index across targets until the debugger is restarted. */
 static uint32_t s_tar_high_dirty[8];
 
+/* The wire backend reports only sampled invalid responses. A transport
+ * cancellation, parity error, WAIT or FAULT must never synthesize an ACK. */
+PROBER_NONCACHEABLE_BSS(4) arm_swd_error_t g_arm_swd_error;
+
+PROBER_DEBUG_RAMFUNC
+void arm_dap_protocol_error(uint8_t request, uint8_t ack)
+{
+    if (!g_arm_swd_error.sampled)
+        g_arm_swd_error = (arm_swd_error_t){.request = request, .ack = ack, .sampled = true};
+}
+
 bool arm_dap_tar_high_needs_clear(uint8_t ap)
 {
     return (s_tar_high_dirty[ap / 32U] & (1U << (ap % 32U))) != 0U;
@@ -741,6 +752,10 @@ probex_status_t arm_dap_apv2_word(arm_dap_apv2_window_t *window, uint32_t addres
 
 probex_status_t arm_dap_apv2_close(arm_dap_apv2_window_t *window)
 {
+    if (!window->jtag && g_arm_swd_error.sampled) {
+        window->restore = false;
+        return PROBER_STATUS_IO_FAULT;
+    }
     if (!window->restore)
         return PROBER_STATUS_OK;
     batch_access_t access = {.jtag = window->jtag, .swd_overrun = window->overrun};
@@ -1104,12 +1119,48 @@ bool arm_dap_read_batch_matches(uint32_t hz, uint8_t ap)
     return s_swd.open && !s_swd.sampling && !s_swd.window && !s_swd.write && s_swd.hz == hz && s_swd.ap == ap;
 }
 
-static void close_swd_batch(void (*release)(void))
+/* Arm Debug Interface Architecture Specification, B4.1.1 Basic operation:
+ *
+ * ADIv5.0 to ADIv5.2, ARM IHI 0031G, p. B4-106
+ * https://documentation-service.arm.com/static/622222b2e6f58973271ebc21?token=#page=106
+ * "continue to clock the SWD interface with at least 8 idle cycles."
+ *
+ * ADIv6.0, ARM IHI 0074D, p. B4-114
+ * https://documentation-service.arm.com/static/62221ef4e6f58973271ebc1d#page=114
+ * "continue to clock the SWD interface with at least eight idle cycles."
+ *
+ * B4.1.4 defines idle as SWDIO low. A new request may start immediately.
+ * Pay the remaining clocks once at the end of a drained batch, never per
+ * word. Parking holds SWCLK low after the last edge and cannot replace it.
+ */
+enum { SWD_STOP_IDLE_CYCLES = 8U };
+
+typedef enum {
+    SWD_ABORT,    /* Unknown wire ownership. Do not drive SWDIO. */
+    SWD_RELEASE,  /* Completed transfer. Return the pins to the board. */
+    SWD_PARK      /* Completed transfer. The board may keep SWCLK low. */
+} swd_end_mode_t;
+
+static void end_swd(swd_end_mode_t mode)
 {
-    if (!s_swd.open)
-        return;
+    const probex_board_info_t *board = probex_board_info();
+    const unsigned sent = board->swd_packet_idle_cycles;
+
+    /* Slow clocks must run outside the IRQ lock. If the link is no longer
+     * safe, release immediately and never leave the pins parked. */
+    if (mode != SWD_ABORT && sent < SWD_STOP_IDLE_CYCLES) {
+        const unsigned remaining = SWD_STOP_IDLE_CYCLES - sent;
+        if (batch_safety() != PROBER_STATUS_OK ||
+            !probex_swd_sequence(remaining, true, 0U, NULL))
+            mode = SWD_ABORT;
+    }
+
     const uint32_t irq = probex_pal_irq_lock();
-    release();
+    if (mode == SWD_PARK && board->finish_swd_memory && batch_safety() == PROBER_STATUS_OK)
+        board->finish_swd_memory();
+    else
+        probex_swd_stop();
+
     s_swd.window = false;
     s_swd.sampling = false;
     s_swd.restore = false;
@@ -1122,24 +1173,31 @@ PROBER_DEBUG_RAMFUNC
 #endif
 void arm_dap_close_batch(void)
 {
-    close_swd_batch(probex_swd_stop);
+    if (s_swd.open)
+        end_swd(SWD_ABORT);
 }
 
-void arm_dap_end_swd(bool drained)
+void arm_dap_release_batch(void)
 {
-    void (*finish)(void) = probex_board_info()->finish_swd_memory;
-    const uint32_t irq = probex_pal_irq_lock();
-    if (drained && finish && batch_safety() == PROBER_STATUS_OK)
-        finish();
-    else
-        probex_swd_stop();
-    probex_pal_irq_unlock(irq);
+    if (s_swd.open)
+        end_swd(SWD_RELEASE);
 }
 
 void arm_dap_finish_batch(void)
 {
-    void (*finish)(void) = probex_board_info()->finish_swd_memory;
-    close_swd_batch(finish ? finish : probex_swd_stop);
+    if (s_swd.open)
+        end_swd(SWD_PARK);
+}
+
+void arm_dap_release_packet(void)
+{
+    end_swd(SWD_RELEASE);
+}
+
+void arm_dap_end_swd(bool drained)
+{
+    /* Raw SWJ callers own the exact bit count. */
+    end_swd(drained ? SWD_PARK : SWD_ABORT);
 }
 
 static probex_status_t swd_fault(void)
@@ -1306,7 +1364,10 @@ probex_status_t arm_dap_sample_apv2_end(arm_dap_apv2_window_t *window, uint32_t 
             status = arm_dap_apv2_close(window);
         }
     }
-    arm_dap_close_batch();
+    if (status == PROBER_STATUS_OK && !window->failed)
+        arm_dap_release_batch();
+    else
+        arm_dap_close_batch();
     return status;
 }
 
@@ -1329,8 +1390,11 @@ probex_status_t arm_dap_sample_apv2_begin(arm_dap_apv2_window_t *window, uint32_
             status = swd_fault();
         }
     }
-    if (status != PROBER_STATUS_OK)
+    if (status != PROBER_STATUS_OK) {
+        /* Teardown may succeed even though the opening transfer failed. */
+        window->failed = true;
         (void)arm_dap_sample_apv2_end(window, (uint32_t)base);
+    }
     return status;
 }
 
@@ -1403,12 +1467,13 @@ probex_status_t arm_dap_sample_end(uint8_t ap, bool park)
     if (!s_swd.open || !s_swd.sampling || ap != s_swd.ap)
         return PROBER_STATUS_INVALID_STATE;
     /* A banked capture leaves BD0 at offset zero. Select CSW first. */
-    const bool restored = !s_swd.restore || restore_sample_csw(ap);
-    if (restored && park)
-        arm_dap_finish_batch();
-    else
+    const bool restored = !g_arm_swd_error.sampled && (!s_swd.restore || restore_sample_csw(ap));
+    if (!restored) {
         arm_dap_close_batch();
-    return restored ? PROBER_STATUS_OK : swd_fault();
+        return swd_fault();
+    }
+    end_swd(park ? SWD_PARK : SWD_RELEASE);
+    return PROBER_STATUS_OK;
 }
 
 static __attribute__((optimize("Os")))
@@ -1424,13 +1489,21 @@ probex_status_t dap_memory(uint32_t hz, uint8_t ap, uint32_t address, unsigned w
         return arm_jtag_memory(ap, address, words, write_data, read_data);
     }
     const bool write = write_data != NULL;
-    /* RTT, banked core reads and ordered sequences drain posted accesses and check
-     * CTRL/STAT before returning. Keep the same word-increment CSW
-     * across direction changes inside an explicitly retained batch. */
-    if (s_swd.open && (s_swd.sampling || s_swd.window || s_swd.hz != hz || s_swd.ap != ap ||
-                         (!rtt && s_swd.write != write && !(keep_open &&
-                          (dap_sequences_ready() || probex_board_info()->arm_core_banked_reads)))))
-        arm_dap_close_batch();
+    if (s_swd.open) {
+        if (s_swd.sampling || s_swd.window) {
+            /* These windows have their own drain protocol. */
+            arm_dap_close_batch();
+        } else if (s_swd.hz != hz || s_swd.ap != ap) {
+            arm_dap_release_batch();
+        } else if (!rtt && s_swd.write != write) {
+            /* RTT already drains posted accesses. Other callers can reuse
+             * the word-increment CSW only in a retained, checked batch. */
+            const bool can_change_direction = keep_open &&
+                (dap_sequences_ready() || probex_board_info()->arm_core_banked_reads);
+            if (!can_change_direction)
+                arm_dap_release_batch();
+        }
+    }
     if (!s_swd.open) {
         const probex_status_t status = open_swd_ap(hz, ap, write, true);
         if (status != PROBER_STATUS_OK)
@@ -1490,11 +1563,13 @@ probex_status_t dap_memory(uint32_t hz, uint8_t ap, uint32_t address, unsigned w
                              : dap_word(DP_CTRL_STAT_R, &ctrl_stat);
     success = success && !(ctrl_stat & DP_STICKY_ERRORS);
     const bool cancelled = probex_usb_protocol_reset_pending();
-    if (!keep_open || !success || cancelled)
+    if (!success || cancelled) {
         arm_dap_close_batch();
-    if (cancelled)
-        return PROBER_STATUS_CANCELLED;
-    return success ? PROBER_STATUS_OK : PROBER_STATUS_IO_FAULT;
+        return cancelled ? PROBER_STATUS_CANCELLED : PROBER_STATUS_IO_FAULT;
+    }
+    if (!keep_open)
+        arm_dap_release_batch();
+    return PROBER_STATUS_OK;
 }
 
 #ifdef PROBEX_ARM_APV2_BLOCK

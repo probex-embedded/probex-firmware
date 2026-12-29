@@ -7,6 +7,9 @@
 
 #include <stddef.h>
 
+/* Wire-only builds have no DAP command context. */
+extern void arm_dap_protocol_error(uint8_t request, uint8_t ack) __attribute__((weak));
+
 PROBER_DEBUG_RAMFUNC
 bool swd_wire_packet(unsigned period, uint8_t request, uint32_t *data, uint8_t *ack,
                      unsigned idle, bool lead_idle)
@@ -29,8 +32,19 @@ bool swd_wire_finish(unsigned period, uint8_t request, uint32_t *data, uint8_t a
     const bool read = (request & SWD_REQ_READ) != 0U;
     uint32_t response;
     if (ack != SWD_ACK_OK && ack != SWD_ACK_WAIT && ack != SWD_ACK_FAULT) {
-        /* Recover without driving an unrecognized response. */
-        return swd_wire_phase(period, read ? 34U : 33U, false, 0, NULL, NULL);
+        /* Arm IHI 0031G B4.2.5 p.115 and IHI 0074D B4.2.5 p.123:
+         * "any potential data phase and then attempt a line reset."
+         * https://documentation-service.arm.com/static/622222b2e6f58973271ebc21?token=#page=115
+         * https://documentation-service.arm.com/static/62221ef4e6f58973271ebc1d#page=123
+         * Release 32 data bits, parity and turnaround. The write ACK
+         * receiver already consumed one turnaround. Only then drive
+         * 56 ones and eight zeros. Never replay a possibly posted read.
+         * TARGETSEL uses raw phases and has no ACK to validate here. */
+        if (arm_dap_protocol_error)
+            arm_dap_protocol_error(request, ack);
+        return swd_wire_phase(period, read ? 34U : 33U, false, 0U, NULL, NULL) &&
+               swd_wire_phase(period, 32U, true, UINT32_MAX, NULL, NULL) &&
+               swd_wire_phase(period, 32U, true, 0x00ffffffU, NULL, NULL);
     }
 
     const bool data_phase = ack == SWD_ACK_OK || (request & SWD_REQ_ORUN);
@@ -63,7 +77,7 @@ bool swd_wire_packet_retry(unsigned period, uint8_t request, uint32_t *data, uin
                            unsigned idle, bool lead_idle)
 {
     for (unsigned attempt = 0U; attempt < SWD_MAX_ATTEMPTS; ++attempt) {
-        *ack = SWD_NO_ACK;
+        *ack = 0U;
         if (!swd_wire_packet(period, request, data, ack, idle, lead_idle && attempt == 0U)) {
             return false;
         }

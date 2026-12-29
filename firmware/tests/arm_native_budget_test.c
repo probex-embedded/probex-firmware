@@ -1,9 +1,17 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 #include <assert.h>
 #include "tunnel_arm_native.c"
+arm_swd_error_t g_arm_swd_error;
 
 int main(void)
 {
+    assert(completed_step_needs_halt(0x00130007U));
+    assert(completed_step_needs_halt(0x0013000fU));
+    assert(completed_step_needs_halt(0x00030007U));
+    assert(!completed_step_needs_halt(0x00130003U));
+    assert(!completed_step_needs_halt(0x02130007U));
+    assert(!completed_step_needs_halt(0x001b0007U));
+    assert(!completed_step_needs_halt(0x00110005U));
     assert(tunnel_arm_native_actions() == 0x1dffeU);
     uint8_t body[28] = {ARM_NATIVE_APV2, ARM_NATIVE_STEP_REGS};
     tunnel_frame_t frame = {.body = body, .body_length = 24U};

@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Caller followed by permitted XIP destinations. table denotes static callbacks.
-arm_dap_close_batch probex_swd_stop
-arm_dap_finish_batch probex_swd_stop
-arm_dap_sample_end arm_jtag_sample_end restore_sample_csw probex_swd_stop
+end_swd probex_swd_stop
+arm_dap_sample_end arm_jtag_sample_end restore_sample_csw
 arm_jtag_sample_flush debug_transport_release
 arm_jtag_sample_post debug_transport_release
 begin_register_snapshot riscv_debug_halt

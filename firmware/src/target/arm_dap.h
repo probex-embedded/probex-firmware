@@ -222,8 +222,20 @@ probex_status_t arm_dap_window_read(unsigned offset, uint32_t *value, const uint
 probex_status_t arm_dap_window_end(void);
 /** End a standalone SWD transaction. Only drained managed operations may park SWCLK. */
 void arm_dap_end_swd(bool drained);
-/** Close the retained memory batch and release its link state. */
+/** Finish a full raw packet without claiming ownership of its posted AP state. */
+void arm_dap_release_packet(void);
+/** First sampled protocol error in this command, including an all-zero ACK. */
+typedef struct {
+    uint8_t request;
+    uint8_t ack;
+    bool sampled;
+} arm_swd_error_t;
+extern arm_swd_error_t g_arm_swd_error;
+void arm_dap_protocol_error(uint8_t request, uint8_t ack);
+/** Abort an incomplete batch without driving any further clocks. */
 void arm_dap_close_batch(void);
+/** End a drained memory batch with the required idle clocks, then release the pins. */
+void arm_dap_release_batch(void);
 /** Close a successful drained memory batch, allowing the board to briefly park the link. */
 void arm_dap_finish_batch(void);
 /** Prepare a sequential MEM-AP read before taking its first sample timestamp.
@@ -270,6 +282,7 @@ probex_status_t arm_dap_sample_flush(uint8_t data[4]);
 probex_status_t arm_dap_sample_end(uint8_t ap, bool park);
 #else
 static inline void arm_dap_close_batch(void) {}
+static inline void arm_dap_release_batch(void) {}
 static inline void arm_dap_finish_batch(void) {}
 #endif
 /** @} */

@@ -474,7 +474,7 @@ static FAST_CODE bool fast_packet(unsigned request, unsigned header, uint32_t *w
 {
     const bool read = request & SWD_REQ_READ;
     for (; attempt < SWD_MAX_ATTEMPTS; ++attempt) {
-        *ack = SWD_NO_ACK;
+        *ack = 0U;
         if (active != SWD || cancelled()) return false;
         if (!(GPIO->DIR[0] & PA6_BIT(PA6_DIO)) && !swd_turn(true, true)) return false;
         unsigned rc = read ? kernel.read(MPIN0, DIO_IN, (uint8_t *)word, 256U | header)
@@ -510,7 +510,7 @@ static SCAN_RAM bool swd_packet(unsigned request, unsigned header, uint32_t *wor
     const uint32_t tx = read ? 0 : *word;
     if (accelerated) return fast_packet(request, header, word, ack, idle, 0);
     for (unsigned attempt = 0; attempt < SWD_MAX_ATTEMPTS; ++attempt) {
-        *ack = SWD_NO_ACK;
+        *ack = 0U;
         if (!swd_turn(true, true) || !swd_out(half, header, 8) || !swd_turn(false, false))
             return false;
         clock_bit(0, half, false);  /* host to target */
@@ -576,7 +576,7 @@ bool probex_swd_exchange(uint8_t request, uint32_t *data, uint8_t *ack, uint8_t 
 bool probex_swd_transfer(uint32_t hz, bool select, uint8_t request, uint32_t *data, uint8_t *ack)
 {
     if (!ack) return false;
-    *ack = SWD_NO_ACK;
+    *ack = 0U;
     if (!probex_swd_start(hz)) return false;
     bool ok = (!select || swd_wire_select_sequence(half_period)) && probex_swd_exchange(request, data, ack, NULL);
     probex_swd_stop();

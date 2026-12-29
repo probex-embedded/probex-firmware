@@ -545,12 +545,12 @@ gcc "${swo_flags[@]}" -DPROBEX_USB_PORT_CONFIG_HEADER=\"probex_usb_port_config.h
     src/usb/probex_vendor_tx_slots.c -o "${WORK}/akalink_swo_bridge"
 timeout -k 5s 20s python3 -B tests/akalink_swo_bridge_test.py "${WORK}/akalink_swo_bridge" --case all
 gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
-    -DPROBEX_ARM_MEM_PIPELINE=1 "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" tests/arm_dfp_batch_test.c src/target/arm_dap.c \
+    -DPROBEX_ARM_MEM_PIPELINE=1 "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" tests/arm_dfp_batch_test.c src/target/arm_dap.c src/protocol/tunnel_arm_monitor.c \
     src/jtag/jtag_tap.c -o "${WORK}/arm_dfp_batch_test"
 "${WORK}/arm_dfp_batch_test"
 gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
     -DPROBEX_ARM_MEM_PIPELINE=1 -DPROBEX_SWD_WINDOW_30=1 -DPROBEX_ENABLE_ARM_NATIVE_DEBUG=1 "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" \
-    tests/arm_dfp_batch_test.c src/target/arm_dap.c src/protocol/tunnel_arm_native.c src/jtag/jtag_tap.c -o "${WORK}/arm_core_apv2_test"
+    tests/arm_dfp_batch_test.c src/target/arm_dap.c src/protocol/tunnel_arm_monitor.c src/protocol/tunnel_arm_native.c src/jtag/jtag_tap.c -o "${WORK}/arm_core_apv2_test"
 "${WORK}/arm_core_apv2_test"
 gcc -DPROBEX_ENABLE_ARM=1 -DPROBEX_ENABLE_ARM_NATIVE_DEBUG=1 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
     "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" tests/arm_native_dwt_test.c -o "${WORK}/arm_native_dwt_test"

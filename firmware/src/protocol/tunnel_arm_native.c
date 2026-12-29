@@ -151,6 +151,9 @@ static probex_status_t word(arm_native_access_t *access, uint32_t address, uint3
         return PROBER_STATUS_CANCELLED;
     if (!probex_board_voltage_matched_for_debug())
         return PROBER_STATUS_SAFETY_INTERLOCK;
+    /* Cleanup must not issue a second operation after a protocol error. */
+    if (g_arm_swd_error.sampled)
+        return PROBER_STATUS_IO_FAULT;
     if (access->route & ARM_CORE_APV2_TAG)
         return arm_dap_apv2_word(&access->window, address, value, write);
     uint8_t data[4];
@@ -458,6 +461,18 @@ static probex_status_t capture_snapshot(arm_native_access_t *access, uint8_t *ou
     return status;
 }
 
+/* Armv8-M DHCSR.S_SDE (bit 20) reports Secure invasive debug enable.
+ * It is independent of S_HALT and C_STEP. Normalize the completed step
+ * in either security state, retaining the original reset, sleep, lockup
+ * and restart checks. Match Insight completed_step_control(). */
+static bool completed_step_needs_halt(uint32_t dhcsr)
+{
+    const uint32_t secure_debug = 1U << 20U;
+    const uint32_t checked = (0x027f0000U & ~secure_debug) | C_DEBUGEN | C_STEP;
+    const uint32_t completed = S_HALT | S_REGRDY | C_DEBUGEN | C_STEP;
+    return (dhcsr & checked) == completed;
+}
+
 /* Action 10 owns all extra work. Legacy STEP and PC-only receipts do
  * not depend on the snapshot budget or register cleanup policy. */
 static probex_status_t step_registers(arm_native_access_t *access, uint32_t expected_stop, uint8_t *out)
@@ -472,7 +487,7 @@ static probex_status_t step_registers(arm_native_access_t *access, uint32_t expe
     if ((core->dhcsr & (ready | S_RESET_ST)) != ready || stop == 0U)
         return PROBER_STATUS_INVALID_STATE;
     /* Match the host's completed-step normalization, preserving C_MASKINTS. */
-    if ((core->dhcsr & 0x027f0005U) == (ready | C_DEBUGEN | C_STEP)) {
+    if (completed_step_needs_halt(core->dhcsr)) {
         const uint32_t bits = C_DEBUGEN | C_HALT | (core->dhcsr & C_MASKINTS);
         status = write_word(access, DHCSR, DBGKEY | bits);
         if (status == PROBER_STATUS_OK)
@@ -1156,6 +1171,8 @@ probex_status_t tunnel_arm_native_handle(const probex_session_t *session,
         set_cleanup(&access, arm_dap_apv2_close(&access.window));
     if (apv2 && !jtag)
         arm_dap_end_swd(status == PROBER_STATUS_OK && access.cleanup == PROBER_STATUS_OK && !access.window.failed);
+    else if (!jtag && status == PROBER_STATUS_OK && access.cleanup == PROBER_STATUS_OK)
+        arm_dap_release_batch();
     else
         arm_dap_close_batch();
 

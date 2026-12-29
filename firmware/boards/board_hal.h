@@ -161,6 +161,9 @@ typedef struct probex_board_info {
     bool wch_transports_supported;
     bool swd_burst_irq_safe;
     bool arm_mem_burst_all_rates; /**< Interruptible SWD and JTAG-DP bursts, including short windows. */
+    /** Minimum trailing SWDIO-low clocks guaranteed by all successful managed
+     * SWD packet paths, including accelerated transfers. Zero if unknown. */
+    uint8_t swd_packet_idle_cycles;
     bool arm_core_banked_reads; /**< Use MEM-AP BD0..2 for halted core register batches. */
     bool paced_jtag_word_batch;
     bool paced_word_stream_short;

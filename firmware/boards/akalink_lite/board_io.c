@@ -43,7 +43,6 @@ static bool s_reset_initialized;
 static bool s_reset_asserted;
 static bool s_debug_busy;
 static volatile bool s_clock_parked;
-static volatile uint32_t s_park_start;
 static volatile bool s_uart_pins_muxed;
 static volatile bool s_two_wire_active;
 static akalink_leds_t s_leds;
@@ -279,8 +278,6 @@ bool akalink_io_poll(bool cdc_open)
 {
     (void)cdc_open;
     const uint32_t now = (uint32_t)mchtmr_get_count(HPM_MCHTMR);
-    if (s_clock_parked && (int32_t)(now - s_park_start) >= (int32_t)(10U * s_poll_ticks))
-        akalink_io_clear_park();
     if (now - s_last_sample >= akalink_sample_interval_ms * s_poll_ticks) {
         s_last_sample = now;
         uint16_t mv = 0U;
@@ -437,9 +434,15 @@ static void debug_release_locked(bool park)
 {
     s_clock_parked = park;
     if (park) {
-        /* Keep SWCLK driven low between adjacent DAP requests. */
+        /* ADIv5 IHI 0031G / ADIv6 IHI 0074D B4.1.4, B4.3.1:
+         * "The host clocks the SWD interface with the line LOW to insert idle cycles."
+         * After the idle tail, SWDIO is released and can rise. An extra rising
+         * edge then looks like START. PA27 feeds the input of U112: disabling
+         * GPIO output only leaves a weak pull-down on the converter input.
+         * Keep SWCLK actively low across host scheduling gaps. Session teardown,
+         * pin handoff and loss of VTref still release it. This is a board-level
+         * precaution, not a mandated duration for a stopped clock. */
         AKALINK_GPIO_A_DO.CLEAR = 1UL << PROBER_JTAG_TCK_PIN;
-        s_park_start = (uint32_t)mchtmr_get_count(HPM_MCHTMR);
     }
     if (s_has_trst)
         gpio_write_pin(HPM_GPIO0, GPIO_DO_GPIOA, PROBER_JTAG_TRST_PIN, 1U);

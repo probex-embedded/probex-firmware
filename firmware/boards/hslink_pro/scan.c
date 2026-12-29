@@ -416,7 +416,7 @@ bool probex_swd_sequence(unsigned bits, bool drive, uint64_t tx, uint64_t *rx)
 
 static bool swd_exchange(uint8_t request, uint32_t *data, uint8_t *ack, unsigned idle, unsigned attempts, uint8_t *retries)
 {
-    *ack = SWD_NO_ACK;
+    *ack = 0U;
     for (unsigned attempt = 0U; attempt < attempts; ++attempt) {
         if (retries)
             *retries = (uint8_t)attempt;
@@ -501,7 +501,7 @@ bool hslink_swd_batch_read_idle(void)
 static bool swd_fixed_words_slice(unsigned *remaining, uintptr_t buffer, unsigned transitions,
                                   unsigned hz, uint8_t *ack)
 {
-    *ack = SWD_NO_ACK;
+    *ack = 0U;
     if (!hslink_debug_check_voltage())
         return false;
 
@@ -530,7 +530,7 @@ static bool swd_fixed_words_slice(unsigned *remaining, uintptr_t buffer, unsigne
 static bool swd_fixed_write_slice(unsigned *remaining, uintptr_t buffer, unsigned transitions,
                                    unsigned hz, uint8_t *ack)
 {
-    *ack = SWD_NO_ACK;
+    *ack = 0U;
     if (!hslink_debug_check_voltage())
         return false;
 
@@ -561,7 +561,7 @@ static bool swd_fixed_write_slice(unsigned *remaining, uintptr_t buffer, unsigne
 static bool swd_fixed_slice(unsigned *remaining, uintptr_t buffer, bool write, unsigned transitions,
                             uint8_t *ack)
 {
-    *ack = SWD_NO_ACK;
+    *ack = 0U;
     if (!hslink_debug_check_voltage())
         return false;
 
@@ -626,7 +626,7 @@ static bool swd_fixed_recover(uint8_t request, uint32_t *data, uint8_t *ack)
         return false;
     }
     if (*ack != SWD_ACK_WAIT && *ack != SWD_ACK_FAULT)
-        return swd_wire_phase(s_swd_half, read ? 34U : 33U, false, 0U, NULL, NULL);
+        return swd_wire_finish(s_swd_half, request, data, *ack, 1U);
     if ((read && !swd_wire_phase(s_swd_half, 1U, false, 0U, NULL, NULL)) ||
         !swd_wire_phase(s_swd_half, 8U, true, 0U, NULL, NULL)) {
         return false;

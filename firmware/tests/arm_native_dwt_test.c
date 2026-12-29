@@ -4,6 +4,7 @@
 static uint32_t now;
 #define probex_pal_cycles32_now() now
 #include "tunnel_arm_native.c"
+arm_swd_error_t g_arm_swd_error;
 #undef probex_pal_cycles32_now
 
 static uint32_t cpuid, demcr, comp, mask, function;
