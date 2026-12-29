@@ -744,7 +744,7 @@ WCH 主机按接口能力位启用原生事务和停机采集（位 60–63）�
 | `0x05` | `NRESET` | `operation:u8`（`0`=查询、`1`=拉低、`2`=释放） | `asserted:u8`（取决于 `ENUM_DEBUG_TRANSPORTS` 特性位 `bit 3`） |
 | `0x06` | `ATTACH_JTAG` | `clock_hz:u32, bypass_ir_bits:u8, flags:u8, reserved:u8[2]` | `idcode:u32`；`flags=0` 标准附接并确认电源，`bit 0=1` 从已知 Run-Test/Idle 附接 |
 | `0x07` | `PERIODIC_DUMP` | 17 B 起 + 可选多段 `[addr:u32, bytes:u16]` | 周期内存读取（见 7.5 节，特性位 `bit 4`） |
-| `0x08` | `RTT` | 12 B 头（下行附数据） | 12 B 头（上行附数据），见 7.5 节（特性位 `bit 5`） |
+| `0x08` | `RTT` | 12 B 头、可选 AP 基址及下行数据 | 12 B 头（上行附数据），见 7.5 节（特性位 `bit 5`） |
 | `0x09` | `CORE_REGISTER_BATCH` | 6 B 头 + `1–16（只读可达 32）` 项 6 B 描述 | 核心寄存器有序批量读写（见 7.2 节，特性位 `bit 7`） |
 | `0x0A` | `GET_DFP_CAPS` | 空或单字节 `0x02` | 12 B DFP 批处理能力与预算（见 7.3 节） |
 | `0x0B` | `EXECUTE_DAP_BATCH` | 8 B 头 + `1–16` 条变长操作 | 有界 DFP 线上操作批执行（见 7.3 节） |
@@ -932,6 +932,8 @@ Armv8-M 读取 FUNCTION 会清除 MATCHED。分配时检查后继槽是否反向
 | `0x07` 周期读取 | `clock_hz:u32, ap:u8, addr0:u32, bytes0:u16, samples:u16, period_us:u32` + 可选多段 `[addr_i:u32, bytes_i:u16]` | `timer_hz:u32, sample_bytes:u16, completed:u16` + `completed` × `[timestamp:u64 + 数据]` | 每段地址与长度 4 B 对齐；`period_us × (samples - 1) ≤ 250 ms`；单点 4 B 自动启用流水线采集 |
 | `0x08` SEGGER RTT | `control_addr:u32, clock_hz:u32, limit:u16, ap:u8, flags:u8`（bit 7=下行、bits 3:0=通道），下行附 `limit` B | `confirmed:u16, reserved:u16(0), peer_offset:u32, next_host_offset:u32`，上行附 `confirmed` B | 上下行单帧 `1–8,168 B`；缓存已验证的控制块布局，提交偏移前复核描述符不变量与 owner 偏移；`confirmed=0` 表示空/满 |
 | `0x0F` 严格周期采样 | `clock_hz:u32, ap:u8, samples:u16 (0–65535), period_us:u32 (1–250000), samples_per_frame:u16 (0=自动)` + `1–16` × `[addr:u32, bytes:u16]` | 流式帧：`timer_hz:u32, sample_bytes:u16, first_index:u16, count:u16, reserved:u16(0), deadline_origin:u64` + `count` × `[timestamp:u64 + 数据]` | 相位容差 ≤ 5%；超期 `TIMEOUT` 可附 `issued:u16, reason:u16 (1=未触发, 2=积压, 3=超容差, 4=单时隙超期), lateness_cycles:u32`；槽耗尽以 `OVERFLOW` 终止 |
+
+SWD APv2 RTT 将 flags 位 6 置一、ap 置零，在 12 字节头后追加小端 64 位、4 KiB 对齐且小于 2⁵² 的 AP 基址。下行数据从偏移 20 开始，最大 8160 字节。仅独占 SWD 时使用，不与定时采样交错。旧探针拒绝该保留位，禁止回退到 APSEL 0。
 
 HSLink Pro 和 akaLink Lite 的 SWD APv2 采样请求长 27 字节。设置 `ap=0`，仅指定一个区域，在末尾追加小端 `u64` 格式的 MEM-AP 组件基址，要求 4 KiB 对齐且小于 2^52。DPv3 需已上电并关闭溢出检测。区域长度为 4、8、12 或 16 字节，须位于同一 16 字节对齐窗口内。组周期除以字数必须为整数微秒，20 MHz 下每字至少 6 µs，30 MHz 下每字至少 5 µs。四字每通道 25 kS/s 对应组周期 40 µs，每隔 10 µs 顺序读一个字。时间戳标记组内首次读取。连续采样沿用下文的停止和回绕规则，采样期间不支持并发 RTT。旧固件会拒绝此请求长度。
 

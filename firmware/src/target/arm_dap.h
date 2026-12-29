@@ -53,6 +53,11 @@ typedef struct {
 } arm_dap_apv2_cache_t;
 
 /* Exactly one buffer. JTAG and wide addresses require extended block support. */
+/* Hold one incrementing CSW across RTT metadata, ring and cursor transfers.
+ * A successful begin must be paired with apv2_close and end_swd. */
+probex_status_t arm_dap_rtt_apv2_begin(arm_dap_apv2_window_t *window, uint32_t hz, uint64_t base);
+probex_status_t arm_dap_rtt_apv2_transfer(arm_dap_apv2_window_t *window, uint32_t hz, uint32_t address,
+                                         unsigned words, const uint8_t *write, uint8_t *read);
 probex_status_t arm_dap_apv2_memory(uint32_t hz, bool jtag, uint64_t base, uint64_t address,
                                     unsigned words, const uint8_t *write, uint8_t *read);
 probex_status_t arm_dap_apv2_open(arm_dap_apv2_window_t *window, bool jtag, uint64_t base);

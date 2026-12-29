@@ -24,6 +24,7 @@
 #define ARM_DUMP_REPLY_SIZE 8U
 #define ARM_DUMP_BATCH_SPAN_US 250000U
 #define ARM_RTT_REQUEST_SIZE 12U
+#define ARM_RTT_FLAG_APV2 0x40U
 #define ARM_RTT_REPLY_SIZE 12U
 #define ARM_RTT_HEADER_SIZE 24U
 #define ARM_RTT_DESCRIPTOR_SIZE 24U
@@ -291,13 +292,23 @@ done:
     return status;
 }
 
-static probex_status_t arm_rtt_memory(uint32_t hz, uint8_t ap, uint32_t address, unsigned words,
+typedef struct {
+    uint32_t hz;
+    uint8_t ap;
+    arm_dap_apv2_window_t *window;
+} arm_rtt_route_t;
+
+static probex_status_t arm_rtt_memory(const arm_rtt_route_t *route, uint32_t address, unsigned words,
                                       const uint8_t *write, uint8_t *read)
 {
 #if defined(PROBEX_ENABLE_ARM_PACED_RTT) && PROBEX_ENABLE_ARM
     if (arm_paced_active())
         return arm_paced_rtt_memory(address, words, write, read);
 #endif
+    const uint32_t hz = route->hz;
+    const uint8_t ap = route->ap;
+    if (route->window)
+        return arm_dap_rtt_apv2_transfer(route->window, hz, address, words, write, read);
 #ifdef PROBEX_SWD_READ_REGION
     /* Only borrow an already configured, matching SWD read session.
      * A fresh request and any direction change go through the DAP layer. */
@@ -310,7 +321,7 @@ static probex_status_t arm_rtt_memory(uint32_t hz, uint8_t ap, uint32_t address,
 }
 
 /* Use word transfers for the aligned body and byte writes for edges. */
-static probex_status_t arm_rtt_bytes(uint32_t hz, uint8_t ap, uint32_t buffer, uint32_t capacity,
+static probex_status_t arm_rtt_bytes(const arm_rtt_route_t *route, uint32_t buffer, uint32_t capacity,
                                     uint32_t offset, size_t length, const uint8_t *write, uint8_t *read)
 {
     if (read && !((buffer | capacity) & 3U) && ((offset | length) & 3U)) {
@@ -318,7 +329,7 @@ static probex_status_t arm_rtt_bytes(uint32_t hz, uint8_t ap, uint32_t buffer, u
         const size_t prefix = offset - start;
         const size_t span = (prefix + length + 3U) & ~(size_t)3U;
         if (span <= sizeof(s_arm_rtt_scratch) && span <= capacity - start) {
-            const probex_status_t status = arm_rtt_memory(hz, ap, buffer + start, span / 4U,
+            const probex_status_t status = arm_rtt_memory(route, buffer + start, span / 4U,
                                                              NULL, s_arm_rtt_scratch);
             if (status == PROBER_STATUS_OK)
                 memcpy(read, s_arm_rtt_scratch + prefix, length);
@@ -332,12 +343,12 @@ static probex_status_t arm_rtt_bytes(uint32_t hz, uint8_t ap, uint32_t buffer, u
         const size_t count = skip || length < 4U ? MIN(length, 4U - skip) : length & ~(size_t)3U;
         probex_status_t status;
         if (!skip && count >= 4U) {
-            status = arm_rtt_memory(hz, ap, address, (unsigned)count / 4U, write, read);
+            status = arm_rtt_memory(route, address, (unsigned)count / 4U, write, read);
         } else if (write) {
             status = arm_dap_rtt_write_edge(address, write, (unsigned)count);
         } else {
             uint8_t *const word = s_arm_rtt_scratch;
-            status = arm_rtt_memory(hz, ap, address & ~3U, 1U, NULL, word);
+            status = arm_rtt_memory(route, address & ~3U, 1U, NULL, word);
             if (status == PROBER_STATUS_OK)
                 memcpy(read, word + skip, count);
         }
@@ -353,10 +364,10 @@ static probex_status_t arm_rtt_bytes(uint32_t hz, uint8_t ap, uint32_t buffer, u
     return PROBER_STATUS_OK;
 }
 
-static probex_status_t arm_rtt_descriptor(uint32_t hz, uint8_t ap, uint32_t control, unsigned channel, bool down,
+static probex_status_t arm_rtt_descriptor(const arm_rtt_route_t *route, uint32_t control, unsigned channel, bool down,
                                          uint8_t header[ARM_RTT_HEADER_SIZE], uint8_t descriptor[ARM_RTT_DESCRIPTOR_SIZE], uint32_t *address)
 {
-    probex_status_t status = arm_rtt_memory(hz, ap, control, ARM_RTT_HEADER_SIZE / 4U, NULL, s_arm_rtt_scratch);
+    probex_status_t status = arm_rtt_memory(route, control, ARM_RTT_HEADER_SIZE / 4U, NULL, s_arm_rtt_scratch);
     if (status != PROBER_STATUS_OK)
         return status;
     memcpy(header, s_arm_rtt_scratch, ARM_RTT_HEADER_SIZE);
@@ -367,7 +378,7 @@ static probex_status_t arm_rtt_descriptor(uint32_t hz, uint8_t ap, uint32_t cont
         channel >= (down ? down_count : up_count))
         return PROBER_STATUS_INVALID_STATE;
     *address = control + ARM_RTT_HEADER_SIZE + ARM_RTT_DESCRIPTOR_SIZE * (channel + (down ? up_count : 0U));
-    status = arm_rtt_memory(hz, ap, *address, ARM_RTT_DESCRIPTOR_SIZE / 4U, NULL, s_arm_rtt_scratch);
+    status = arm_rtt_memory(route, *address, ARM_RTT_DESCRIPTOR_SIZE / 4U, NULL, s_arm_rtt_scratch);
     if (status == PROBER_STATUS_OK)
         memcpy(descriptor, s_arm_rtt_scratch, ARM_RTT_DESCRIPTOR_SIZE);
     return status;
@@ -386,17 +397,24 @@ probex_status_t tunnel_arm_rtt_handle(const probex_session_t *session, const tun
     const uint8_t flags = p[11];
     const unsigned channel = flags & 0x0fU;
     const bool down = (flags & 0x80U) != 0U;
-    if ((flags & 0x70U) || !limit || limit > ARM_DAP_MEMORY_MAX_WORDS * 4U ||
+    /* Bit 6 appends an LE64 component base after the legacy header.
+     * Older probes reject this reserved bit before touching the target. */
+    const bool apv2 = (flags & ARM_RTT_FLAG_APV2) != 0U;
+    const unsigned header_size = ARM_RTT_REQUEST_SIZE + (apv2 ? 8U : 0U);
+    if ((flags & 0x30U) || !limit || limit > ARM_DAP_MEMORY_MAX_WORDS * 4U ||
         (control & 3U) || control > UINT32_MAX - (ARM_RTT_HEADER_SIZE + 2U * ARM_RTT_MAX_CHANNELS * ARM_RTT_DESCRIPTOR_SIZE - 1U))
         return reply_status(reply, opcode, PROBER_STATUS_INVALID_ARGUMENT);
-    if (request->body_length != ARM_RTT_REQUEST_SIZE + (down ? limit : 0U))
+    if (request->body_length != header_size + (down ? limit : 0U))
         return reply_status(reply, opcode, PROBER_STATUS_LENGTH_MISMATCH);
+    const uint64_t base = apv2 ? probex_load_le64(p + ARM_RTT_REQUEST_SIZE) : 0U;
+    if (apv2 && (ap || arm_jtag_selected() || (base & 0xfffU) || (base >> 52U)))
+        return reply_status(reply, opcode, PROBER_STATUS_INVALID_ARGUMENT);
     if (ARM_RTT_REPLY_SIZE + (down ? 0U : limit) > tunnel_response_limit(session))
         return reply_status(reply, opcode, PROBER_STATUS_OVERFLOW);
 #if defined(PROBEX_ENABLE_ARM_PACED_RTT) && PROBEX_ENABLE_ARM
     const bool paced = arm_paced_active();
     if (paced) {
-        if (down || !arm_paced_rtt_available(hz, ap))
+        if (apv2 || down || !arm_paced_rtt_available(hz, ap))
             return reply_status(reply, opcode, PROBER_STATUS_BUSY);
         /* Keep vendor OUT dispatch bounded while sample IN slots accumulate. */
         limit = MIN(limit, 64U);
@@ -408,9 +426,17 @@ probex_status_t tunnel_arm_rtt_handle(const probex_session_t *session, const tun
     if (status != PROBER_STATUS_OK)
         return reply_status(reply, opcode, status);
 
+    arm_dap_apv2_window_t window;
+    const arm_rtt_route_t path = {.hz = hz, .ap = ap, .window = apv2 ? &window : NULL};
+    const arm_rtt_route_t *route = &path;
+    if (apv2) {
+        status = arm_dap_rtt_apv2_begin(&window, hz, base);
+        if (status != PROBER_STATUS_OK)
+            return reply_status(reply, opcode, status);
+    }
     uint8_t header[ARM_RTT_HEADER_SIZE], desc[ARM_RTT_DESCRIPTOR_SIZE];
     uint32_t descriptor_address;
-    status = arm_rtt_descriptor(hz, ap, control, channel, down, header, desc, &descriptor_address);
+    status = arm_rtt_descriptor(route, control, channel, down, header, desc, &descriptor_address);
     if (status != PROBER_STATUS_OK)
         goto done;
     const uint32_t buffer = probex_load_le32(desc + 4U);
@@ -432,18 +458,18 @@ probex_status_t tunnel_arm_rtt_handle(const probex_session_t *session, const tun
     const uint32_t first = MIN(count, capacity - offset);
     const uint32_t next = first == capacity - offset ? count - first : offset + first;
     if (count) {
-        const uint8_t *write = down ? p + ARM_RTT_REQUEST_SIZE : NULL;
+        const uint8_t *write = down ? p + header_size : NULL;
         uint8_t *read = down ? NULL : reply->body + ARM_RTT_REPLY_SIZE;
-        status = arm_rtt_bytes(hz, ap, buffer, capacity, offset, first, write, read);
+        status = arm_rtt_bytes(route, buffer, capacity, offset, first, write, read);
         if (status == PROBER_STATUS_OK && first < count)
-            status = arm_rtt_bytes(hz, ap, buffer, capacity, 0U, count - first,
+            status = arm_rtt_bytes(route, buffer, capacity, 0U, count - first,
                                    write ? write + first : NULL, read ? read + first : NULL);
         if (status != PROBER_STATUS_OK)
             goto done;
 
         uint8_t current_header[ARM_RTT_HEADER_SIZE], current[ARM_RTT_DESCRIPTOR_SIZE];
         uint32_t current_address;
-        status = arm_rtt_descriptor(hz, ap, control, channel, down, current_header, current, &current_address);
+        status = arm_rtt_descriptor(route, control, channel, down, current_header, current, &current_address);
         if (status != PROBER_STATUS_OK)
             goto done;
         const unsigned owned = down ? 12U : 16U;
@@ -457,7 +483,7 @@ probex_status_t tunnel_arm_rtt_handle(const probex_session_t *session, const tun
         uint8_t position[4];
         probex_store_le32(position, next);
         /* Publish only after the payload and descriptor have been checked. */
-        status = arm_rtt_memory(hz, ap, descriptor_address + owned, 1U, position, NULL);
+        status = arm_rtt_memory(route, descriptor_address + owned, 1U, position, NULL);
         if (status != PROBER_STATUS_OK)
             goto done;
     }
@@ -468,8 +494,20 @@ probex_status_t tunnel_arm_rtt_handle(const probex_session_t *session, const tun
     probex_store_le32(reply->body + 8U, next);
     reply->body_length = (uint16_t)(ARM_RTT_REPLY_SIZE + (down ? 0U : count));
 done:
-    if (!paced)
-        arm_dap_close_batch();
+    /* A paced stream owns the link beyond this RTT request. */
+    if (apv2) {
+        if (status == PROBER_STATUS_IO_FAULT || status == PROBER_STATUS_CANCELLED)
+            window.restore = false;
+        const probex_status_t restore = arm_dap_apv2_close(&window);
+        if (status == PROBER_STATUS_OK)
+            status = restore;
+        arm_dap_end_swd(status == PROBER_STATUS_OK && !window.failed);
+    } else if (!paced) {
+        if (status == PROBER_STATUS_OK)
+            arm_dap_release_batch();
+        else
+            arm_dap_close_batch();
+    }
     return status == PROBER_STATUS_OK ? status : reply_status(reply, opcode, status);
 }
 #else

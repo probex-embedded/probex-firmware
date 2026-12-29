@@ -1110,6 +1110,20 @@ bool probex_swd_mem_ap_burst(unsigned words, const uint8_t *write, uint8_t *read
 
 bool probex_swd_rtt_read_burst(uint32_t address, unsigned words, uint8_t *read)
 {
+    if (s_rtt_fixture) {
+        /* An empty up-channel requires two reads in one retained batch. */
+        assert(s_bus_open && words == 6U && s_idle_tails == 0U);
+        memset(read, 0, 24U);
+        if (address == 0x20000000U) {
+            memcpy(read, "SEGGER RTT", sizeof("SEGGER RTT"));
+            probex_store_le32(read + 16U, 1U);
+        } else {
+            assert(address == 0x20000018U);
+            probex_store_le32(read + 4U, 0x20000100U);
+            probex_store_le32(read + 8U, 128U);
+        }
+        return true;
+    }
     assert(s_bus_open && window_index < 3U && words == lengths[window_index]);
     assert(read == window_data + offsets[window_index] * 4U);
     assert(address == 0x3f8U + offsets[window_index] * 4U);
@@ -1938,6 +1952,35 @@ static void check_borrowed_csw(void)
     }
 }
 
+static void check_rtt_stop_clocks(const probex_session_t *session)
+{
+    static const mem_step_t steps[] = {
+        {8U, 0U}, {3U, 0U}, {14U, 0x52U}, {6U, 0U}, {6U, 0U},
+    };
+    uint8_t body[12] = {0};
+    probex_store_le32(body, 0x20000000U);
+    probex_store_le32(body + 4U, 1000000U);
+    body[8] = 16U;
+    const tunnel_frame_t request = {.body = body, .body_length = sizeof(body)};
+
+    /* Unknown, one-clock and full-tail backends, respectively. */
+    const uint8_t packet_idle[] = {0U, 1U, 8U};
+    for (unsigned i = 0U; i < sizeof(packet_idle); ++i) {
+        reset_wire();
+        s_rtt_fixture = true;
+        s_packet_idle = packet_idle[i];
+        s_can_park = true;
+        set_mem_steps(steps, sizeof(steps) / sizeof(*steps));
+        assert(tunnel_arm_rtt_handle(session, &request, &s_reply) == PROBER_STATUS_OK);
+        assert(s_mem_step == s_mem_steps_count && s_starts == 1U && s_stops == 1U);
+        assert(s_extra_clocks == 8U - s_packet_idle);
+        assert(s_idle_tails == (s_packet_idle < 8U ? 1U : 0U));
+        assert(s_parks == 0U);
+    }
+    s_can_park = false;
+    reset_wire();
+}
+
 int main(void)
 {
     check_borrowed_csw();
@@ -1956,6 +1999,7 @@ int main(void)
     check_write_window();
     reset_wire();
     const probex_session_t session = {.hello_complete = true, .host_max_rx_body = 256U};
+    check_rtt_stop_clocks(&session);
     const uint8_t v2 = 2U;
     const tunnel_frame_t extended = {.opcode = ARM_OP_GET_DFP_CAPS, .body = &v2, .body_length = 1U};
     assert(handle_get_dfp_caps(&session, &extended, &s_reply) == PROBER_STATUS_OK);

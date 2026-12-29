@@ -1657,6 +1657,51 @@ static probex_status_t apv2_swd_window(arm_dap_apv2_window_t *window, uint32_t a
     return batch_check_status(&access) ? PROBER_STATUS_OK : access.status;
 }
 
+probex_status_t arm_dap_rtt_apv2_begin(arm_dap_apv2_window_t *window, uint32_t hz, uint64_t base)
+{
+    arm_dap_release_batch();
+    if (!probex_board_swd_prepare_clock(hz) || !probex_swd_start(hz))
+        return PROBER_STATUS_UNAVAILABLE;
+
+    probex_status_t status = apv2_open(window, false, base, true, false);
+#ifdef PROBEX_ARM_APV2_BLOCK
+    if (status == PROBER_STATUS_OK && window->long_address)
+        status = apv2_high(window, 0U);
+#endif
+    /* Byte edges use the normal data phase. Refuse ORUNDETECT before
+     * reading the ring rather than mixing two incompatible wire formats. */
+    if (status == PROBER_STATUS_OK && window->overrun)
+        status = PROBER_STATUS_UNAVAILABLE;
+    if (status != PROBER_STATUS_OK) {
+        (void)arm_dap_apv2_close(window);
+        arm_dap_end_swd(false);
+    }
+    return status;
+}
+
+probex_status_t arm_dap_rtt_apv2_transfer(arm_dap_apv2_window_t *window, uint32_t hz, uint32_t address,
+                                         unsigned words, const uint8_t *write, uint8_t *read)
+{
+    const unsigned burst = mem_ap_burst_words(hz);
+    while (words) {
+        const unsigned room = MEM_AP_TAR_WINDOW_BYTES - address % MEM_AP_TAR_WINDOW_BYTES;
+        const unsigned count = MIN(words, room / 4U);
+        probex_status_t status = batch_safety();
+        if (status != PROBER_STATUS_OK)
+            return status;
+        status = apv2_swd_window(window, address, count, write, read, burst, true);
+        if (status != PROBER_STATUS_OK)
+            return status;
+        words -= count;
+        address += 4U * count;
+        if (write)
+            write += 4U * count;
+        if (read)
+            read += 4U * count;
+    }
+    return PROBER_STATUS_OK;
+}
+
 probex_status_t arm_dap_apv2_memory(uint32_t hz, bool jtag, uint64_t base, uint64_t address,
                                     unsigned words, const uint8_t *write, uint8_t *read)
 {
