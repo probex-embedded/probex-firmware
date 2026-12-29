@@ -155,7 +155,7 @@ class Probe:
         assert self.word(origin + 63 * 4) == s["USB1_IRQHandler"] | 1
         assert self.word(origin + 17 * 4) == s["DMA0_IRQHandler"] | 1
         assert not any(self.word(origin + offset) for offset in (0x20, 0x24, 0x28, 0x34))
-        assert s["__DATA_END"] == origin + len(image) <= (0x4fe00 if origin else 0x72000)
+        assert s["__DATA_END"] == origin + len(image) <= (0x8fe00 if origin else 0x72000)
         assert s["__StackTop"] - s["__StackLimit"] >= 16384 and s["__StackTop"] <= 0x20040000
         for name, size, align in [("list", 96, 256), ("packet", 6144, 64), ("setup", 8, 64)]:
             assert DPRAM <= s[name] <= DPRAM + 16384 - size and not s[name] % align

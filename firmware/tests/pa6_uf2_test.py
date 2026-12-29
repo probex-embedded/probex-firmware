@@ -5,6 +5,7 @@ from pathlib import Path
 import struct
 import subprocess
 import sys
+import tempfile
 from unicorn import UC_HOOK_MEM_READ, Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS, UC_HOOK_MEM_WRITE, UC_HOOK_CODE
 from unicorn.arm_const import (UC_ARM_REG_SP, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_PRIMASK,
                                UC_CPU_ARM_CORTEX_M33)
@@ -27,8 +28,8 @@ def enter(build, speed, cancel):
     p.transfer(1)
     p.poll()
     p.control(1, struct.pack("<BBBH", 2, 2, 0, 8180))
-    meta = (build / "pa6-factory.bin").read_bytes()[0x4fe00:0x4fe10]
-    p.cpu.mem_write(0x4fe00, meta)
+    meta = (build / "pa6-factory.bin").read_bytes()[0x8fe00:0x8fe10]
+    p.cpu.mem_write(0x8fe00, meta)
     p.setup(0xc0, 0x53, 0x5041, 6, 16)
     assert p.control_in() == meta
     p.control(10, b"\1", status=13)
@@ -84,6 +85,7 @@ class Loader(Probe):
         assert self.word(USB) & 0x10000
         self.interrupt(1 << 31, 1 << 26)
         assert self.descriptor(0x100)[8:12] == struct.pack("<HH", uf2.VID, uf2.LOADER)
+        assert self.descriptor(0x100)[12:14] == b"\x00\x02"
         assert self.descriptor(0x302)[2:].decode("utf-16-le") == uf2.PRODUCT[uf2.LOADER]
         uid = b"".join(bytes(range(i, i+4))[::-1] for i in range(0, 16, 4))
         assert self.descriptor(0x303)[2:].decode("utf-16-le") == "PXML-%08X" % uf2.zlib.crc32(uid)
@@ -155,18 +157,46 @@ class Loader(Probe):
         return bytes(self.cpu.mem_read(0, 0x90000))
 
 
+def flash_model(build):
+    """Exercise cuts at every page erase and program, including the last app page."""
+    source = Path(__file__).resolve().parent
+    loader = source.parent / "ports/lpc55s69/uf2"
+    factory = build / "pa6-factory.bin"
+    with tempfile.TemporaryDirectory() as tmp:
+        model = Path(tmp) / "flash"
+        subprocess.run(["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+                        "-I", loader, loader / "update.c", loader / "fat.c",
+                        source / "pa6_uf2_flash.c", "-o", model], check=True)
+        maximum = Path(tmp) / "maximum.uf2"
+        image = (build / "probex-mcu-link-pa6.bin").read_bytes()
+        maximum.write_bytes(uf2.encode(image.ljust(uf2.CAPACITY, b"X"))[0])
+        for blob in (build / "pa6-app.uf2", maximum):
+            subprocess.run([model, factory, blob, Path(tmp) / "disk.img"], check=True)
+
+
 def test(build):
     factory = (build / "pa6-factory.bin").read_bytes()
+    assert len(factory) == 0x90000 and uf2.CAPACITY == 0x7fe00
     Loader(build, factory, False, 2, True)
+    # Extend the test image across the old boundary and reach the final page.
+    full = factory[uf2.APP:0x8fe00]
+    assert len(uf2.encode(full)[0]) == 2 * uf2.CAPACITY
+    try:
+        uf2.encode(full + b"x")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("oversized app accepted")
     for speed in (1, 2):
         enter(build, speed, True)
         enter(build, speed, False)
         print("PASS  ACK before reset, cancelled ACK, active manifest, speed", speed)
         p = Loader(build, factory, True, speed)
+        loader_bytes = p.cpu.mem_read(0, 0x10000)  # Includes the emulated ROM call stubs.
         assert p.scsi(0)[510:] == b"\x55\xaa"
         assert b"INFO_UF2TXT" in p.scsi(129) and b"mcu_link_pa6" in p.scsi(133)
         p.scsi(129, bytes(512))
-        # Force a real copy by changing a byte in the application.
+        # Both MSC and EP0 must update the application before reset.
         image = bytearray((build / "probex-mcu-link-pa6.bin").read_bytes())
         image[-1] ^= 0x80
         blob, meta = uf2.encode(bytes(image))
@@ -177,12 +207,15 @@ def test(build):
                 p.scsi(134 + i//512, blob[i:i+512])
             else:
                 p.send(blob[i:i+512])
-        staged = p.finish()
-        assert staged[0x8fe00:0x8fe10] == meta and staged[0x10000:0x50000] == factory[0x10000:]
-        q = Loader(build, staged, False, speed, True)
+        assert p.cpu.mem_read(0x10000, len(image)) == image
+        assert 0x8fe00 in p.blank
+        installed = p.finish()
+        assert installed[0x8fe00:0x8fe10] == meta
+        assert installed[:0x10000] == loader_bytes
+        q = Loader(build, installed, False, speed, True)
         assert q.cpu.mem_read(0x10000, len(image)) == image
-        assert q.cpu.mem_read(0x4fe00, 16) == meta and 0x8fe00 in q.blank
-        print("PASS  MSC read, full update, copy, boot vectors, speed", speed)
+        assert q.cpu.mem_read(0x8fe00, 16) == meta and not q.blank
+        print("PASS  MSC read, direct update, manifest, boot vectors, speed", speed)
 
 
 
@@ -200,12 +233,13 @@ def host_test(build):
 
         def __init__(self, pid):
             self.idProduct = pid
+            self.bcdDevice = 0x0200
             self.product = uf2.PRODUCT[pid]
             if pid == uf2.LOADER:
                 self.p = Loader(build, factory, True, 2)
             else:
                 self.p = Probe(build)
-                self.p.cpu.mem_write(0x4fe00, factory[0x4fe00:0x4fe10])
+                self.p.cpu.mem_write(0x8fe00, factory[0x8fe00:0x8fe10])
                 self.p.speed = 2
                 self.p.interrupt(1 << 31, 1 << 26)
                 self.p.poll()
@@ -258,9 +292,22 @@ def host_test(build):
                 raise AssertionError("Invalid image reached USB")
         uf2.update(serial, blob)
         assert not devices
+
+        # Refuse a legacy loader before issuing BEGIN or any block.
+        legacy = Device(uf2.LOADER)
+        legacy.bcdDevice = 0x0100
+        devices.append(legacy)
+        try:
+            uf2.update(serial, blob)
+        except RuntimeError as exc:
+            assert "loader 2.0" in str(exc)
+        else:
+            raise AssertionError("legacy loader accepted")
+        assert not devices
     print("PASS  host update, preflight rejection, serial filtering and post-boot CRC check")
 
 
 if __name__ == "__main__":
+    flash_model(Path(sys.argv[1]))
     test(Path(sys.argv[1]))
     host_test(Path(sys.argv[1]))

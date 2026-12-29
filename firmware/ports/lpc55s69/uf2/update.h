@@ -4,10 +4,10 @@
 #include <stdint.h>
 
 enum {
-    PAGE = 512, APP = 0x10000, STAGE = 0x50000, LIMIT = 0x90000,
-    CAPACITY = STAGE - APP - PAGE,
-    ACTIVE_META = APP + CAPACITY, PENDING_META = STAGE + CAPACITY,
-    PA6_ID = 0x36415058, MANIFEST = 0x32465850
+    PAGE = 512, APP = 0x10000, LIMIT = 0x90000,
+    CAPACITY = LIMIT - APP - PAGE,
+    ACTIVE_META = LIMIT - PAGE,
+    PA6_ID = 0x36415058, MANIFEST = 0x33465850
 };
 typedef struct {
     uint32_t magic, board, size, crc;

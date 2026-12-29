@@ -11,7 +11,7 @@ name=ProbeX-MCU-Link-PA6
 cp "$build"/{pa6-app.uf2,pa6-factory.bin} "$src"/{pa6_uf2.py,README.md} "$kit/"
 cd "$kit"
 python3 pa6_uf2.py check pa6-app.uf2
-test "$(stat -c %s pa6-factory.bin)" = 327680
+test "$(stat -c %s pa6-factory.bin)" = "$((0x90000))"
 sha256sum pa6-app.uf2 pa6-factory.bin pa6_uf2.py README.md >SHA256SUMS
 zip -q "$name.zip" pa6-app.uf2 pa6-factory.bin pa6_uf2.py README.md SHA256SUMS
 cp "$name.zip" "$out/"

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
 /* Host-only flash model. Simulate interruption at any individual erase or
- * page program, including partial writes of either commit record. */
+ * page program, including partial writes of the final manifest. */
 #include "update.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-static uint8_t flash[LIMIT], original[LIMIT], staged[LIMIT];
+static uint8_t flash[LIMIT], original[LIMIT];
 static unsigned operations, fail_at;
 static bool cut(void) { return ++operations == fail_at; }
 
@@ -46,13 +46,13 @@ static uint8_t blob[CAPACITY * 2];
 int main(int argc, char **argv)
 {
     assert(argc == 4);
-    assert(load(argv[1], original, STAGE) == STAGE);
+    assert(load(argv[1], original, LIMIT) == LIMIT);
     unsigned size = load(argv[2], blob, sizeof(blob));
     assert(size && size % 1024 == 0);
     memcpy(flash, original, LIMIT);
     assert(select_app());
     uint8_t block[PAGE];
-    const unsigned bad[] = {0,4,8,12,16,20,24,28,288,292,296,300+2,308,508};
+    const unsigned bad[] = {0,4,8,12,16,20,24,28,288,292,296,300+2,308,312,508};
     for (unsigned i = 0; i < sizeof(bad)/sizeof(*bad); ++i) {
         memcpy(block, blob, PAGE);
         block[bad[i]] ^= 0x80;
@@ -64,9 +64,19 @@ int main(int argc, char **argv)
         block[32] ^= 1;
         assert(receive_block(block));
     }
-    assert(transfer_complete() && !seal_transfer() && select_app());
+    assert(transfer_complete() && !seal_transfer() && !select_app());
     transfer_clear();
-    /* All second halves first, repeated arrivals, then first halves. */
+    memcpy(flash, original, LIMIT);
+    /* The old pending manifest occupied the same address. It must
+     * never qualify as proof that the application is intact. */
+    flash[ACTIVE_META + 3] = '2';
+    assert(!select_app());
+    memcpy(flash, original, LIMIT);
+    assert(receive_block(blob));
+    assert(!seal_transfer() && select_app()); /* Unpaired, still in RAM. */
+    transfer_clear();
+    /* Exercise cache collisions with all second halves first. Verify
+     * duplicates against both RAM and Flash, without extra writes. */
     for (int parity = 1; parity >= 0; --parity) {
         for (unsigned i = parity * PAGE; i < size; i += 2 * PAGE) {
             assert(!transfer_complete());
@@ -77,29 +87,39 @@ int main(int argc, char **argv)
             block[42] ^= 1;
             assert(!receive_block(block) && operations == writes);
         }
-        if (parity) assert(!seal_transfer() && select_app());
+        if (parity) assert(!seal_transfer());
     }
-    assert(!memcmp(flash, original, STAGE));
-    assert(seal_transfer());
-    memcpy(staged, flash, LIMIT);
-    operations = 0;
-    assert(select_app());
-    unsigned steps = operations;
-    assert(steps > 4);
+    assert(!select_app() && seal_transfer());
+    assert(select_app() && !memcmp(flash, original, APP));
+    for (unsigned j = 0; j < size; j += PAGE)
+        assert(!memcmp(flash + APP + j / 2, blob + j + 32, 256));
+
+    /* Consecutive halves program each page once, plus one invalidation
+     * and the erase/program of the manifest. Cut every one of these
+     * operations. Reboot must not launch a partial image or copy pages. */
+    unsigned steps = size / PAGE + 3;
     for (unsigned i = 1; i <= steps; ++i) {
-        memcpy(flash, staged, LIMIT);
+        transfer_clear();
+        memcpy(flash, original, LIMIT);
         operations = 0;
         fail_at = i;
-        assert(!select_app());
+        bool accepted = true;
+        for (unsigned j = 0; accepted && j < size; j += PAGE)
+            accepted = receive_block(blob+j);
+        assert(!accepted || !seal_transfer());
+        assert(operations == i);
         fail_at = 0;
-        assert(select_app());
+        transfer_clear();
+        assert(!select_app() && operations == i);
         assert(!memcmp(flash, original, APP));
-        for (unsigned j = 0; j < size; j += PAGE)
-            assert(!memcmp(flash + APP + j / 2, blob + j + 32, 256));
     }
+    operations = 0;
+    for (unsigned j = 0; j < size; j += PAGE) assert(receive_block(blob+j));
+    assert(seal_transfer() && operations == steps);
+    assert(select_app() && operations == steps);
     flash[APP + 17] ^= 1;
     assert(!select_app());
-    printf("PASS  malformed, duplicate, shuffled, bad CRC, missing blocks, %u install cuts\n", steps);
+    printf("PASS  malformed, duplicate, shuffled, bad CRC, missing blocks, %u direct-write cuts and re-upload\n", steps);
     FILE *disk = fopen(argv[3], "wb");
     assert(disk);
     for (unsigned lba = 0; lba < DISK_SECTORS; ++lba) {

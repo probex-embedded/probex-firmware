@@ -23,7 +23,7 @@ bool page_read(uint32_t addr, uint8_t *data)
     /* Erased pages do not contain valid ECC. Never dereference an
      * unverified slot, even during recovery from an interrupted write. */
     if (!allowed(addr)) return false;
-    if ((addr == ACTIVE_META || addr == PENDING_META) &&
+    if (addr == ACTIVE_META &&
         FLASH_VerifyErase(&flash, addr, PAGE) == kStatus_Success) return false;
     return FLASH_Read(&flash, addr, data, PAGE) == kStatus_Success;
 }
@@ -47,7 +47,7 @@ bool page_write(uint32_t addr, const uint8_t *data)
 #define CONFIG(desc, mps) desc(SIZE_CONFIG, 1, 1, USB_CONFIG_BUS_POWERED, 250), \
                           MSC_DESCRIPTOR_INIT(0, 2, 0x81, mps, 0)
 static const uint8_t dev[] = {
-    USB_DEVICE_DESCRIPTOR_INIT(USB_2_0, 0, 0, 0, 0x34b7, 0x80a6, 0x0100, 1)
+    USB_DEVICE_DESCRIPTOR_INIT(USB_2_0, 0, 0, 0, 0x34b7, 0x80a6, 0x0200, 1)
 };
 static const uint8_t qual[] = { USB_DEVICE_QUALIFIER_DESCRIPTOR_INIT(USB_2_0, 0, 0, 0, 1) };
 static const uint8_t hs[] = { CONFIG(USB_CONFIG_DESCRIPTOR_INIT, 512) };

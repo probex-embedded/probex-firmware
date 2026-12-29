@@ -4,7 +4,7 @@
 
 /* 8 MiB FAT16 superfloppy. Writes are a stream of UF2 blocks, not storage. */
 static const char info[] =
-    "UF2 Bootloader 1.0\r\nModel: ProbeX MCU-Link PA6\r\nBoard-ID: mcu_link_pa6\r\n";
+    "UF2 Bootloader 2.0\r\nModel: ProbeX MCU-Link PA6\r\nBoard-ID: mcu_link_pa6\r\n";
 static void put16(uint8_t *p, unsigned v) { p[0] = v; p[1] = v >> 8; }
 void fat_read(uint32_t lba, uint8_t *b)
 {
