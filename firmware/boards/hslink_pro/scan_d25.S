@@ -4,13 +4,10 @@
  */
 #include "scan_clocks.h"
 
-    /* Assemble each Lite waveform into the image selected by half-period. */
+    /* Assemble each fixed waveform into the image selected by half-period. */
     .macro rate_image profile, half
-#ifdef PROBEX_AKALINK_LITE
     .section .scan_overlay.\profile\().\half,"ax",@progbits
-#endif
     .endm
-    .section .scan_overlay.hslink,"ax",@progbits
     .option push
     .option norvc
     .option norelax
@@ -857,12 +854,8 @@ hslink_jtag_masks_30:
 #define JTAG_SCAN(mhz, low, high) scan_entry jtag, mhz, low, high, HSLINK_SCAN_SLOTS(mhz), HSLINK_JTAG_CAPTURE(mhz) ;
     HSLINK_JTAG_SCAN_CLOCKS(JTAG_SCAN)
 
-    .section .scan_overlay.hslink_swd,"ax",@progbits
 #define SWD_TX_SCAN(mhz, low, high) scan_entry swd_tx, mhz, low, high, HSLINK_SCAN_SLOTS(mhz), 0 ;
     HSLINK_SWD_FIXED_CLOCKS(SWD_TX_SCAN)
-#ifndef PROBEX_AKALINK_LITE
-    scan_entry swd_tx, 25, 7, 7, HSLINK_JTAG_REPEAT_SLOTS_25, 0
-#endif
 #define SWD_RX_SCAN(mhz, low, high) scan_entry swd_rx, mhz, low, high, HSLINK_SCAN_SLOTS(mhz), HSLINK_SWD_CAPTURE(mhz) ;
     HSLINK_SWD_FIXED_CLOCKS(SWD_RX_SCAN)
 
@@ -1193,9 +1186,8 @@ hslink_swd_timed_read_20:
 
     rate_image arm_swd, 6
     swd_drw_read_batch hslink_swd_read_words_30, 1
-#ifdef PROBEX_AKALINK_LITE
+    /* All deadline-driven rates share this resident reader. */
     .section .fast.swd_scheduled,"ax",@progbits
-#endif
     swd_drw_read_batch hslink_swd_read_words_scheduled, 0
 
 /* Compact fixed-rate DRW kernels. The framing, ACK check, parity check,

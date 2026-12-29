@@ -63,7 +63,6 @@ extern uint32_t hslink_jtag_masks_30(const uint32_t *, unsigned);
 #define DECLARE_DMI(mhz, low, high) extern uint64_t hslink_jtag_dmi_##mhz(uint32_t, uint32_t, uint32_t, uint32_t);
 HSLINK_JTAG_FIXED_CLOCKS(DECLARE_DMI)
 #undef DECLARE_DMI
-extern uint32_t hslink_swd_tx_25(uint32_t, unsigned);
 HSLINK_SWD_FIXED_CLOCKS(DECLARE_SWD_TX)
 HSLINK_SWD_FIXED_CLOCKS(DECLARE_SWD_RX)
 #undef DECLARE_JTAG
@@ -107,9 +106,6 @@ static const scan_clock_t s_fixed_clocks[] = {
     SWD_CLOCK(18, 10, 10)
 #endif
     { 20000000U, hslink_jtag_20, hslink_swd_tx_20, hslink_swd_rx_20, HSLINK_SCAN_SLOTS(20), hslink_jtag_dmi_20 },
-#ifndef PROBEX_AKALINK_LITE
-    { 25000000U, NULL, hslink_swd_tx_25, NULL, HSLINK_SCAN_SLOTS(25), NULL },
-#endif
     { 30000000U, hslink_jtag_30, hslink_swd_tx_30, hslink_swd_rx_30, HSLINK_SCAN_SLOTS(30), hslink_jtag_dmi_30 },
 #undef JTAG_CLOCK
 #undef SWD_CLOCK
@@ -350,14 +346,9 @@ static bool swd_start(uint32_t hz, bool drive_data)
         return false;
     const scan_clock_t *clock = fixed_clock(hz);
     const uint32_t half = probex_board_jtag_half_period_cycles(hz);
-#if PROBEX_USE_SCAN_OVERLAY
     /* 8 MHz has a batch reader even though its ordinary phases are timed. */
     if (hz >= 8000000U && !scan_overlay_select_rate(SCAN_OVERLAY_SWD, half))
         return false;
-#else
-    if (!scan_overlay_select(SCAN_OVERLAY_HSLINK_SWD))
-        return false;
-#endif
 #ifdef PROBEX_CDC_SHARED_TDI_TDO
     if (!probex_board_two_wire_pins_acquire(drive_data))
 #else
@@ -790,10 +781,8 @@ bool probex_wire_jtag_prepare(uint32_t hz)
         return false;
     const scan_clock_t *clock = fixed_clock(hz);
     const uint32_t half = probex_board_jtag_half_period_cycles(hz);
-#if PROBEX_USE_SCAN_OVERLAY
     if (clock && !scan_overlay_select_rate(SCAN_OVERLAY_ARM_JTAG, half))
         return false;
-#endif
     s_jtag_clock = clock;
     s_jtag_half = half;
     return true;

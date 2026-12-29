@@ -371,10 +371,16 @@ mkdir -p "${WORK}/scan_overlay"
 printf '%s\n' '#include <stdbool.h>' 'bool probex_hpm_sampling_irq_active(void);' > "${WORK}/scan_overlay/hpm_board_hw.h"
 printf '%s\n' 'SCAN_IMAGE(SCAN_OVERLAY_SWD, 6, scan_arm_swd_6)' \
     'SCAN_IMAGE(SCAN_OVERLAY_SWD, 9, scan_arm_swd_9)' \
-    'SCAN_IMAGE(SCAN_OVERLAY_ARM_JTAG, 9, scan_arm_jtag_9)' > "${WORK}/scan_overlay/evk_scan_images.inc"
-for mode in PROBEX_USE_SCAN_OVERLAY; do
-    overlay_flags=("-D${mode}=1")
-    gcc -std=c11 -Wall -Wextra -Werror "${overlay_flags[@]}" -DPROBEX_SCAN_OVERLAY_ENABLED=1 \
+    'SCAN_IMAGE(SCAN_OVERLAY_ARM_JTAG, 9, scan_arm_jtag_9)' \
+    'SCAN_IMAGE(SCAN_OVERLAY_ARM_JTAG, 6, scan_arm_jtag_6)' \
+    'SCAN_IMAGE(SCAN_OVERLAY_WCH_RVSWD, 9, scan_wch_rvswd_9)' > "${WORK}/scan_overlay/evk_scan_images.inc"
+for mode in evk compact; do
+    overlay_flags=(-DPROBEX_USE_SCAN_OVERLAY=1 -DPROBEX_SCAN_OVERLAY_ENABLED=1)
+    if [[ "$mode" == compact ]]; then
+        overlay_flags+=(-DPROBEX_COMPACT_ILM=1 -DPROBEX_ENABLE_ARM=0 -DPROBEX_JTAG_COMPAT_IR_MAX_HZ=20000000U
+                        -ffunction-sections -fdata-sections -Wl,--gc-sections src/jtag/jtag_gpio.c)
+    fi
+    gcc -std=c11 -O2 -Wall -Wextra -Werror "${overlay_flags[@]}" \
         -I "${WORK}/scan_overlay" "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" \
         boards/common/scan_overlay.c tests/scan_overlay_test.c -o "${WORK}/scan_overlay_test"
     "${WORK}/scan_overlay_test"

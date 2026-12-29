@@ -7,17 +7,12 @@
 #include <board_pins.h>
 #include "scan.h"
 #include "wch_clocks.h"
-#include "scan_overlay.h"
 #include "probex_usb.h"
 
 bool probex_board_debug_pins_acquire(uint32_t clock_hz)
 {
     (void)clock_hz;
     /* Per-rate JTAG and cJTAG select their own image before pin acquisition. */
-#if !PROBEX_USE_SCAN_OVERLAY
-    if (!scan_overlay_select(SCAN_OVERLAY_HSLINK))
-        return false;
-#endif
     if (!hslink_debug_pins_acquire(true))
         return false;
     return hslink_debug_active() && !probex_usb_protocol_reset_pending();

@@ -13,6 +13,9 @@
 
 #define JTAG_GPIO_DEFAULT_CLOCK_HZ     100000U
 #define JTAG_GPIO_GENERIC_MAX_CLOCK_HZ 1000000U
+#ifndef PROBEX_JTAG_COMPAT_IR_MAX_HZ
+#define PROBEX_JTAG_COMPAT_IR_MAX_HZ 25000000U
+#endif
 
 typedef struct jtag_gpio_state {
     uint32_t clock_hz;
@@ -262,7 +265,10 @@ bool jtag_gpio_scan_ir_5(uint8_t tdi, uint8_t *tdo)
             cycles[at / 4U] |= ((tdi >> bit) & 1U) << (2U * (at % 4U));
         }
         const uint32_t active_hz = s_jtag.profile_clock_hz;
-        const uint32_t ir_hz = active_hz > 25000000U ? 25000000U : active_hz;
+        /* The temporary IR image and the restored DR image must both
+         * exist on this board. Other protocols have independent clocks. */
+        const uint32_t ir_hz = active_hz > PROBEX_JTAG_COMPAT_IR_MAX_HZ ?
+                               PROBEX_JTAG_COMPAT_IR_MAX_HZ : active_hz;
         if (ir_hz != active_hz && !probex_wire_jtag_prepare(ir_hz)) {
             return false;
         }

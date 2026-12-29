@@ -66,7 +66,7 @@ SECTIONS
         __vector_ram_end__ = .;
     } > ILM
 
-    .fast : AT(__fast_load_addr__) ALIGN(8) {
+    .fast @PROBEX_FAST_ADDRESS@ : AT(__fast_load_addr__) ALIGN(8) {
         PROVIDE(__ramfunc_start__ = .);
 @PROBEX_HOT_SECTIONS@
         *(.fast)
@@ -281,13 +281,8 @@ SECTIONS
         .scan_arm_jtag { *(.scan_overlay.arm_jtag) . = ALIGN(8); }
         .scan_riscv { *(.scan_overlay.riscv) . = ALIGN(8); }
         .scan_cjtag { *(.scan_overlay.cjtag) . = ALIGN(8); }
-        .scan_hslink { *(.scan_overlay.hslink) . = ALIGN(8); }
-        .scan_hslink_swd { *(.scan_overlay.hslink_swd) . = ALIGN(8); }
         .scan_wch_sdi { *(.scan_overlay.wch_sdi) . = ALIGN(8); }
 @PROBEX_SCAN_OVERLAY_SECTIONS@        .scan_wch_rvswd {
-            /* Match the qualified RVSWD instruction fetch phase without
-             * shifting the shared overlay base or any other scan engine. */
-            . = (DEFINED(_probex_hslink_pro) && SIZEOF(.scan_hslink) != 0) ? ((24 - (__scan_overlay_start & 31)) & 31) : 0;
             *(.scan_overlay.wch_rvswd)
             . = ALIGN(8);
         }
@@ -298,13 +293,12 @@ SECTIONS
 
     __overlay_size__ = MAX(MAX(MAX(SIZEOF(.scan_arm_swd), SIZEOF(.scan_arm_jtag)),
                                MAX(SIZEOF(.scan_riscv), SIZEOF(.scan_cjtag))),
-                          MAX(MAX(SIZEOF(.scan_wch_sdi), SIZEOF(.scan_wch_rvswd)),
-                              MAX(SIZEOF(.scan_hslink), SIZEOF(.scan_hslink_swd))));
+                          MAX(SIZEOF(.scan_wch_sdi), SIZEOF(.scan_wch_rvswd)));
 @PROBEX_SCAN_OVERLAY_SIZES@    /* An empty final member has no Flash load address. Sum the image
      * sizes from the common load base, as OVERLAY packs them back to back. */
     __scan_flash_end = __scan_overlay_load
         + SIZEOF(.scan_arm_swd) + SIZEOF(.scan_arm_jtag) + SIZEOF(.scan_riscv) + SIZEOF(.scan_cjtag)
-        + SIZEOF(.scan_hslink) + SIZEOF(.scan_hslink_swd) + SIZEOF(.scan_wch_sdi) + SIZEOF(.scan_wch_rvswd)
+        + SIZEOF(.scan_wch_sdi) + SIZEOF(.scan_wch_rvswd)
         @PROBEX_SCAN_OVERLAY_LOAD_SIZE@;
     __scan_ilm_end = ALIGN(__scan_overlay_start + __overlay_size__, 8);
 

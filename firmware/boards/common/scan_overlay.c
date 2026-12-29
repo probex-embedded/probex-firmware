@@ -19,9 +19,7 @@ extern uint8_t __scan_overlay_start[];
     X(SCAN_OVERLAY_RISCV, 0, scan_riscv) \
     X(SCAN_OVERLAY_CJTAG, 0, scan_cjtag) \
     X(SCAN_OVERLAY_WCH_SDI, 0, scan_wch_sdi) \
-    X(SCAN_OVERLAY_WCH_RVSWD, 0, scan_wch_rvswd) \
-    X(SCAN_OVERLAY_HSLINK, 0, scan_hslink) \
-    X(SCAN_OVERLAY_HSLINK_SWD, 0, scan_hslink_swd)
+    X(SCAN_OVERLAY_WCH_RVSWD, 0, scan_wch_rvswd)
 
 #define SCAN_IMAGE(profile, half, section) \
     extern const uint8_t __load_start_##section[], __load_stop_##section[];
@@ -104,11 +102,9 @@ bool scan_overlay_select_rate(scan_overlay_t profile, unsigned half)
     static scan_overlay_t loaded_profile = SCAN_OVERLAY_COUNT;
     static unsigned loaded_half;
 
-#if !PROBEX_USE_SCAN_OVERLAY
-    half = 0U;
-#elif defined(PROBEX_AKALINK_LITE)
+#ifdef PROBEX_COMPACT_ILM
     /* OScan1 at 5 and 6 MHz uses the resident deadline loop. */
-    if (profile == SCAN_OVERLAY_CJTAG && half >= 30U)
+    if (profile == SCAN_OVERLAY_CJTAG && (half == 30U || half == 36U))
         half = 0U;
 #endif
     if (loaded_profile == profile && loaded_half == half) {

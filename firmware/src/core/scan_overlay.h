@@ -31,8 +31,6 @@ typedef enum {
     SCAN_OVERLAY_CJTAG,
     SCAN_OVERLAY_WCH_SDI,
     SCAN_OVERLAY_WCH_RVSWD,
-    SCAN_OVERLAY_HSLINK,
-    SCAN_OVERLAY_HSLINK_SWD,
     SCAN_OVERLAY_COUNT,
 } scan_overlay_t;
 
@@ -41,7 +39,7 @@ typedef enum {
 #endif
 
 #ifndef PROBEX_SCAN_OVERLAY_ENABLED
-#if (PROBEX_USE_SCAN_OVERLAY || defined(PROBEX_COMPACT_ILM)) && defined(__riscv)
+#if PROBEX_USE_SCAN_OVERLAY && defined(__riscv)
 #define PROBEX_SCAN_OVERLAY_ENABLED 1
 #else
 #define PROBEX_SCAN_OVERLAY_ENABLED 0
@@ -79,22 +77,23 @@ static inline bool scan_overlay_select(scan_overlay_t profile)
 #if PROBEX_USE_SCAN_OVERLAY && defined(__riscv)
 #define PROBEX_SCAN_RATE_OVERLAY(profile, half) \
     __attribute__((section(".scan_overlay." #profile "." PROBEX_SCAN_STRINGIFY(half))))
-#define PROBEX_SCAN_SHARED_RAMFUNC PROBER_DEBUG_RAMFUNC
 #define PROBEX_SCAN_OVERLAY(profile) __attribute__((section(".scan_overlay." #profile)))
+/* The shared RVSWD frame calls the selected kernels and stays in ILM
+ * even on boards with foreground command handlers in Flash. */
+#define PROBEX_WCH_SHARED_RAMFUNC PROBER_DEBUG_RAMFUNC
 #else
-#define PROBEX_SCAN_SHARED_RAMFUNC
 #define PROBEX_SCAN_OVERLAY(profile)
 #define PROBEX_SCAN_RATE_OVERLAY(profile, half)
+#define PROBEX_WCH_SHARED_RAMFUNC
 #endif
 
-#if defined(PROBEX_COMPACT_ILM) && !PROBEX_USE_SCAN_OVERLAY && defined(__riscv)
-#define PROBEX_WCH_SCAN_OVERLAY(profile) __attribute__((section(".scan_overlay." #profile)))
-#define PROBEX_WCH_RATE_OVERLAY(profile, half) PROBEX_WCH_SCAN_OVERLAY(profile)
-#define PROBEX_WCH_SHARED_RAMFUNC PROBEX_WCH_SCAN_OVERLAY(wch_rvswd)
+#if PROBEX_USE_SCAN_OVERLAY && defined(__riscv) && !defined(PROBEX_SCAN_SHARED_XIP)
+#define PROBEX_SCAN_SHARED_RAMFUNC PROBER_DEBUG_RAMFUNC
 #else
+#define PROBEX_SCAN_SHARED_RAMFUNC
+#endif
+
 #define PROBEX_WCH_SCAN_OVERLAY(profile) PROBEX_SCAN_OVERLAY(profile)
 #define PROBEX_WCH_RATE_OVERLAY(profile, half) PROBEX_SCAN_RATE_OVERLAY(profile, half)
-#define PROBEX_WCH_SHARED_RAMFUNC PROBEX_SCAN_SHARED_RAMFUNC
-#endif
 
 #endif
