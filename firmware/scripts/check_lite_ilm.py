@@ -43,6 +43,7 @@ required = set("""
     jtag_paced_poll jtag_paced_stream_ready jtag_paced_stream_take
     cjtag_dmi_scan_status cjtag_dmi_scan_data shift_scheduled
     probex_board_cjtag_d25_shift_scheduled hslink_cjtag_timed_bits_locked
+    batch_word batch_check_status mem_ap_read_words mem_ap_write_words dap_word_checked
     swd_wire_phase swd_scheduled hslink_swd_read_words_scheduled
     hslink_swd_batch_read_ack hslink_swd_batch_read_data probex_swd_mem_ap_burst
     fgpio_rvswd_clock_short_frame probex_wch_rvswd_run probex_wch_sdi_frame

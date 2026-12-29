@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #include "board_hal.h"
+#ifdef PROBEX_DAP_ILM_TAIL
+#include "scan_overlay.h"
+#endif
 #include "cdc_uart_bridge.h"
 #include "probex_pal.h"
 #include "probex_sched.h"
@@ -106,6 +109,9 @@ int main(void)
     uintptr_t usb_reg_base = 0U;
 
     probex_board_init();
+#ifdef PROBEX_DAP_ILM_TAIL
+    scan_overlay_init_resident_dap();
+#endif
 #ifdef PROBEX_USB_ONLY_TEST
     PROBEX_MAIN_MARK(0x11111111U);
     probex_pal_usb_hw_init(PROBER_USB_BUS_ID, &usb_reg_base);

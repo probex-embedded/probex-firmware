@@ -68,7 +68,15 @@ static probex_status_t encode_trigger(tunnel_reply_t *reply, uint8_t opcode, con
     return PROBER_STATUS_OK;
 }
 
-PROBER_DEBUG_RAMFUNC
+/* Lite keeps the dispatch loop in ILM. Capability queries and trigger
+ * management are independent commands, never part of a scan or sample. */
+#ifdef PROBEX_DAP_ILM_SHARED
+#define PROBEX_SETUP_COMMAND __attribute__((noinline, section(".setup_command")))
+#else
+#define PROBEX_SETUP_COMMAND PROBER_DEBUG_RAMFUNC
+#endif
+
+PROBEX_SETUP_COMMAND
 static probex_status_t handle_get_interface_info(const tunnel_frame_t *request, tunnel_reply_t *reply, debug_transport_status_t transport)
 {
     riscv_dtm_info_t info;
@@ -963,7 +971,7 @@ static probex_status_t finish_trigger_selection(uint8_t width, const trigger_sel
     return restored == PROBER_STATUS_OK ? status : restored;
 }
 
-PROBER_DEBUG_RAMFUNC
+PROBEX_SETUP_COMMAND
 static probex_status_t handle_enum_triggers(const tunnel_frame_t *request, tunnel_reply_t *reply)
 {
     uint16_t count;
@@ -991,7 +999,7 @@ static probex_status_t handle_enum_triggers(const tunnel_frame_t *request, tunne
     return PROBER_STATUS_OK;
 }
 
-PROBER_DEBUG_RAMFUNC
+PROBEX_SETUP_COMMAND
 static probex_status_t handle_get_trigger(const tunnel_frame_t *request, tunnel_reply_t *reply)
 {
     riscv_trigger_info_t trigger;
@@ -1013,7 +1021,7 @@ static probex_status_t handle_get_trigger(const tunnel_frame_t *request, tunnel_
     return encode_trigger(reply, RISCV_DEBUG_OP_GET_TRIGGER, &trigger);
 }
 
-PROBER_DEBUG_RAMFUNC
+PROBEX_SETUP_COMMAND
 static probex_status_t handle_configure_trigger(const tunnel_frame_t *request, tunnel_reply_t *reply)
 {
     riscv_trigger_info_t trigger;
@@ -1053,7 +1061,7 @@ static probex_status_t handle_configure_trigger(const tunnel_frame_t *request, t
     return encode_trigger(reply, RISCV_DEBUG_OP_CONFIGURE_TRIGGER, &trigger);
 }
 
-PROBER_DEBUG_RAMFUNC
+PROBEX_SETUP_COMMAND
 static probex_status_t handle_clear_trigger(const tunnel_frame_t *request, tunnel_reply_t *reply)
 {
     probex_status_t status;

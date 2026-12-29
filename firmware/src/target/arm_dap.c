@@ -14,6 +14,17 @@
 #include "probex_pal.h"
 #include "probex_usb.h"
 
+/* Keep the common DAP path resident on compact HPM probes. The linker
+ * places these routines separately from the scan images that can change
+ * while the probe switches protocol or clock. */
+#if defined(PROBEX_DAP_ILM_TAIL) || defined(PROBEX_DAP_ILM_SHARED)
+#define DAP_RESIDENT(name) __attribute__((section(".dap_ilm." #name)))
+#define DAP_XIP_HELPER __attribute__((noinline))
+#else
+#define DAP_RESIDENT(name)
+#define DAP_XIP_HELPER
+#endif
+
 /* SWD request fields APnDP, RnW and A[3:2]. */
 #define DP_ABORT_W 0x00U
 #define DP_DPIDR_R 0x02U
@@ -182,6 +193,8 @@ static bool pending_ap_request(uint8_t request)
     return (request & 1U) || (request & 0x0fU) == DP_RDBUFF_R;
 }
 
+/* Keep the terminal WAIT cleanup out of the per-transfer path. */
+DAP_XIP_HELPER
 static probex_status_t abort_pending_ap(uint8_t flags, arm_dap_diag_t *diag)
 {
     uint32_t abort = DP_ABORT_DAPABORT | DP_ABORT_CLEAR_STICKY;
@@ -199,50 +212,59 @@ static probex_status_t abort_pending_ap(uint8_t flags, arm_dap_diag_t *diag)
     return status;
 }
 
+/* JTAG has its own completion and fault rules. Keep it in XIP on
+ * compact probes, as before, without charging the SWD path for both. */
+DAP_XIP_HELPER
+static bool batch_jtag_word(batch_access_t *access, uint8_t request, uint32_t *value)
+{
+    access->status = batch_safety();
+    if (access->status != PROBER_STATUS_OK)
+        return false;
+    const probex_status_t wire = arm_jtag_batch_word(request, value, &access->confirmed_fault);
+    access->status = batch_safety();
+    if (access->status == PROBER_STATUS_OK) {
+        access->status = wire;
+        if (wire == PROBER_STATUS_OK)
+            access->ack = DAP_ACK_OK;
+        else if (access->confirmed_fault && (request & 1U))
+            access->ack = DAP_ACK_FAULT;
+        else
+            access->confirmed_fault = false;
+    } else {
+        access->confirmed_fault = false;
+    }
+    return access->status == PROBER_STATUS_OK;
+}
+
+DAP_RESIDENT(batch_word)
 static bool batch_word(batch_access_t *access, uint8_t request, uint32_t *value)
 {
     access->confirmed_fault = false;
     access->ack = 0U;
-    if (access->jtag) {
-        access->status = batch_safety();
+    if (access->jtag)
+        return batch_jtag_word(access, request, value);
+
+    const uint8_t flags = request | (access->swd_overrun ? SWD_REQ_ORUNDETECT : 0U);
+    access->retries = UINT8_MAX;
+    access->status = batch_swd_word(flags, value, &access->ack, &access->confirmed_fault,
+                                    access->diag ? &access->retries : NULL, access->managed && !access->diag);
+    if (access->diag) {
         if (access->status != PROBER_STATUS_OK)
-            return false;
-        const probex_status_t wire = arm_jtag_batch_word(request, value, &access->confirmed_fault);
-        access->status = batch_safety();
-        if (access->status == PROBER_STATUS_OK) {
-            access->status = wire;
-            if (wire == PROBER_STATUS_OK)
-                access->ack = DAP_ACK_OK;
-            else if (access->confirmed_fault && (request & 1U))
-                access->ack = DAP_ACK_FAULT;
-            else
-                access->confirmed_fault = false;
-        } else {
-            access->confirmed_fault = false;
-        }
-    } else {
-        const uint8_t flags = request | (access->swd_overrun ? SWD_REQ_ORUNDETECT : 0U);
-        access->retries = UINT8_MAX;
-        access->status = batch_swd_word(flags, value, &access->ack, &access->confirmed_fault,
-                                        access->diag ? &access->retries : NULL, access->managed && !access->diag);
-        if (access->diag) {
-            if (access->status != PROBER_STATUS_OK)
-                record_failure(access, flags, wire_stage(access, request));
-            else if (request & 1U)
-                access->posted = wire_stage(access, request);
-            else if (request == DP_SELECT_W)
-                access->bank = *value & 0xf0U;
-        }
-        /* A terminal WAIT may leave an AP operation pending across SELECT.
-         * Only terminate managed AP traffic, never raw scripts or JTAG.
-         * Keep the failed receipt and never replay the original request. */
-        if (access->status == PROBER_STATUS_BUSY && access->ack == DAP_ACK_WAIT &&
-            pending_ap_request(request)) {
-            const probex_status_t status = abort_pending_ap(flags, access->diag);
-            access->wait_aborted = status == PROBER_STATUS_OK;
-            if (!access->wait_aborted)
-                access->status = status;
-        }
+            record_failure(access, flags, wire_stage(access, request));
+        else if (request & 1U)
+            access->posted = wire_stage(access, request);
+        else if (request == DP_SELECT_W)
+            access->bank = *value & 0xf0U;
+    }
+    /* A terminal WAIT may leave an AP operation pending across SELECT.
+     * Only terminate managed AP traffic, never raw scripts or JTAG.
+     * Keep the failed receipt and never replay the original request. */
+    if (access->status == PROBER_STATUS_BUSY && access->ack == DAP_ACK_WAIT &&
+        pending_ap_request(request)) {
+        const probex_status_t status = abort_pending_ap(flags, access->diag);
+        access->wait_aborted = status == PROBER_STATUS_OK;
+        if (!access->wait_aborted)
+            access->status = status;
     }
     return access->status == PROBER_STATUS_OK;
 }
@@ -252,6 +274,7 @@ static bool batch_write(batch_access_t *access, uint8_t request, uint32_t value)
     return batch_word(access, request, &value);
 }
 
+DAP_RESIDENT(batch_complete_ap)
 static bool batch_complete_ap(batch_access_t *access, uint32_t *value)
 {
     /* JTAG word() polls completion for the operation that it just submitted. */
@@ -270,6 +293,7 @@ static bool batch_read_swd_timing(batch_access_t *access)
     return true;
 }
 
+DAP_RESIDENT(batch_check_status)
 static bool batch_check_status(batch_access_t *access)
 {
     uint32_t ctrl_stat = 0U;
@@ -923,6 +947,9 @@ static void abort_block_wait(bool *aborted)
         *aborted = true;
 }
 
+#ifdef PROBEX_DAP_ILM_TAIL
+DAP_RESIDENT(dap_word_checked)
+#endif
 static bool dap_word_checked(uint8_t request, uint32_t *value, bool *aborted)
 {
     uint8_t ack = 0U;
@@ -1042,6 +1069,9 @@ static inline unsigned mem_ap_burst_words(uint32_t hz)
     return hz < 1000000U ? 0U : MIN(MEM_AP_BURST_WORDS, hz / 625000U);
 }
 
+#ifdef PROBEX_DAP_ILM_TAIL
+DAP_RESIDENT(mem_ap_read_words)
+#endif
 static bool mem_ap_read_words(uint32_t address, unsigned words, uint8_t *data, unsigned burst_words,
                               bool rtt, bool *aborted)
 {
@@ -1079,6 +1109,7 @@ static bool mem_ap_read_words(uint32_t address, unsigned words, uint8_t *data, u
     return true;
 }
 
+DAP_RESIDENT(mem_ap_write_words)
 static bool mem_ap_write_words(unsigned words, const uint8_t *data, unsigned burst_words, bool *aborted)
 {
     /* The all-rate backend stages even unaligned USB data in its own DMA

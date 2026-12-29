@@ -152,6 +152,54 @@ elseif(PROBEX_BOARD STREQUAL "probex_ob")
         *(.rodata.probex_usb_descriptor .rodata.s_config_descriptor_*)
     ]=])
 endif()
+
+set(probex_nds_layout OFF)
+if(TOOLCHAIN STREQUAL "nds-gcc" OR
+        (NOT TOOLCHAIN AND "$ENV{HPM_SDK_TOOLCHAIN_VARIANT}" STREQUAL "nds-gcc"))
+    set(probex_nds_layout ON)
+endif()
+
+# Keep the dispatch region in input order. Lite trades foreground RISC-V
+# setup for DAP code, while Pro uses the tail after its largest scan image.
+# The NDS GCC Release map gives the section-relative offsets of the first
+# untouched object (tunnel_riscv_memory in ILM and arm_jtag in XIP). Pad
+# only a shrinking region. Never truncate code or change any clock table.
+if(PROBEX_BOARD STREQUAL "akalink_lite")
+    set(PROBEX_DISPATCH_LAYOUT [=[
+        *main.c.obj(.fast.*)
+        *probex_sched.c.obj(.fast.*)
+        *probex_stream.c.obj(.fast.*)
+        */jtag_gpio.c.obj(.fast.*)
+        */jtag_tap.c.obj(.fast.*)
+        *tunnel_frame.c.obj(.fast.*)
+        *tunnel_dispatch.c.obj(.fast.*)
+        *tunnel_jtag.c.obj(.fast.*)
+        *tunnel_reset.c.obj(.fast.*)
+        *tunnel_riscv.c.obj(.fast.*)
+        *(.dap_ilm.*)
+    ]=])
+    if(probex_nds_layout)
+        string(APPEND PROBEX_DISPATCH_LAYOUT "        . = MAX(., 0xa2be);")
+    endif()
+endif()
+if(probex_nds_layout AND (PROBEX_BOARD STREQUAL "akalink_lite" OR PROBEX_BOARD STREQUAL "hslink_pro"))
+    set(PROBEX_XIP_DISPATCH [=[
+        *main.c.obj(.text.*)
+        *scan_overlay.c.obj(.text.scan_overlay_init_resident_dap)
+        *probex_stream.c.obj(.text.*)
+        */jtag_gpio.c.obj(.text.*)
+        */jtag_tap.c.obj(.text.*)
+        *tunnel_*.c.obj(EXCLUDE_FILE (*tunnel_spi.c.obj *native.c.obj) .text.*)
+        *debug_transport.c.obj(.text.*)
+        *arm_dap.c.obj(.text.*)
+    ]=])
+    if(PROBEX_BOARD STREQUAL "akalink_lite")
+        string(APPEND PROBEX_XIP_DISPATCH "        . = MAX(., 0x9b28);")
+    else()
+        string(APPEND PROBEX_XIP_DISPATCH "        . = MAX(., 0xb658);")
+    endif()
+endif()
+
 configure_file(boards/common/flash_xip.ld "${CUSTOM_GCC_LINKER_FILE}" @ONLY)
 set(EXCLUDED_IDES "iar;ses")
 
@@ -405,13 +453,13 @@ if(PROBEX_BOARD STREQUAL "hslink_pro" OR PROBEX_BOARD STREQUAL "akalink_lite")
         endif()
         sdk_compile_definitions(-DPROBEX_AKALINK_LITE=1 -DPROBEX_CDC_LOG_RX=1 -DPROBEX_CDC_SHARED_TDI_TDO=1 -DPROBEX_USE_SCAN_OVERLAY=1)
         sdk_ld_options(-Wl,--emit-relocs)
-        target_compile_definitions(app PRIVATE PROBEX_ENABLE_ARM_SWO=1)
+        target_compile_definitions(app PRIVATE PROBEX_DAP_ILM_SHARED=1 PROBEX_ENABLE_ARM_SWO=1)
         sdk_app_src(boards/akalink_lite/board_backend.c boards/akalink_lite/log_uart.c)
     else()
         sdk_compile_definitions(-DPROBEX_USE_SCAN_OVERLAY=0)
         sdk_ld_options("-Wl,--wrap=init_usb0_pins")
         sdk_app_src(boards/hslink_pro/hardware_version.c boards/hslink_pro/status_led.c)
-        target_compile_definitions(app PRIVATE PROBEX_ENABLE_SPI0_DMA=1
+        target_compile_definitions(app PRIVATE PROBEX_DAP_ILM_TAIL=1 PROBEX_ENABLE_SPI0_DMA=1
             PROBEX_HSLINK_EXTERNAL_SPI2=1 PROBEX_SPI_NO_CONFIG_IO=1)
         sdk_app_src(boards/common/spi0_dma.c src/protocol/tunnel_spi.c)
     endif()

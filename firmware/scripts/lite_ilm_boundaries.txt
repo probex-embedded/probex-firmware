@@ -70,3 +70,10 @@ capture_pc read_word
 word arm_dap_memory arm_dap_apv2_word
 # Clock selection and DMA setup run outside timed sampling.
 log_uart_poll restart_rx
+# Per-transfer DAP control is resident. Diagnostic stage decoding, fault
+# receipts, terminal WAIT cleanup and JTAG dispatch stay in Flash.
+batch_word abort_pending_ap batch_jtag_word.constprop.0 record_failure wire_stage
+batch_check_status record_failure
+# Interface discovery and trigger configuration are foreground commands.
+tunnel_riscv_debug_handle handle_get_interface_info.isra.0 handle_enum_triggers handle_get_trigger
+tunnel_riscv_debug_handle handle_configure_trigger handle_clear_trigger

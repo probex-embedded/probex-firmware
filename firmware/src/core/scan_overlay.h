@@ -48,6 +48,11 @@ typedef enum {
 #endif
 #endif
 
+#ifdef PROBEX_DAP_ILM_TAIL
+/** Load the permanent DAP helpers before any stream or USB transaction. */
+void scan_overlay_init_resident_dap(void);
+#endif
+
 #if PROBEX_SCAN_OVERLAY_ENABLED
 /** Select a scan image before arming the debug transport.
  * @param[in] profile Scan protocol.

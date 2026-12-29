@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-3-Clause
 """Check the HPM5300 XIP/UF2 capture entry points and pre-copy dependencies."""
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -46,6 +47,28 @@ def verify(tool, elf):
     for name in hot:
         if not start <= symbols.get(name, -1) < start + size:
             raise ValueError(f"{name} missing or outside .fast")
+
+    # The Pro tail is persistent, even when the largest scan image is loaded.
+    # Check its execution range and the bytes actually shipped in the BIN.
+    if "scan_overlay_init_resident_dap" in symbols:
+        sections = {}
+        for line in dump("-h"):
+            fields = line.split()
+            if fields and fields[0].isdigit():
+                sections[fields[1]] = tuple(int(x, 16) for x in fields[2:6])
+        length, address, source, offset = sections[".dap_ilm"]
+        scan_end = max(vma + n for section, (n, vma, _, _) in sections.items()
+                       if section.startswith(".scan_") and n)
+        if not length or address < scan_end or address + length > 0x20000 - 1024:
+            raise ValueError("DAP tail overlaps scan images or the Pro reserve")
+        for name in ("batch_word", "batch_check_status", "dap_word_checked",
+                     "mem_ap_read_words", "mem_ap_write_words"):
+            if not address <= symbols.get(name, -1) < address + length:
+                raise ValueError(f"{name} missing or outside .dap_ilm")
+        base = sections.get(".nor_cfg_option", sections[".start"])[2]
+        image = Path(elf).with_suffix(".bin").read_bytes()
+        if image[source - base:source - base + length] != Path(elf).read_bytes()[offset:offset + length]:
+            raise ValueError("BIN load mismatch in .dap_ilm")
 
     # Startup runs before .fast has been copied. Follow direct calls and
     # tail calls, including AUIPC/JALR pairs resolved by objdump.

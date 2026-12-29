@@ -53,6 +53,15 @@ static void load_image(uint8_t *dst, const uint8_t *src, uintptr_t size)
 #endif
 }
 
+#ifdef PROBEX_DAP_ILM_TAIL
+void scan_overlay_init_resident_dap(void)
+{
+    extern uint8_t __dap_ilm_start[], __dap_ilm_end[];
+    extern const uint8_t __dap_ilm_load[];
+    load_image(__dap_ilm_start, __dap_ilm_load, (uintptr_t)__dap_ilm_end - (uintptr_t)__dap_ilm_start);
+}
+#endif
+
 #ifdef PROBEX_ENGINE_OVERLAY
 extern uint8_t __engine_overlay_start[];
 extern const uint8_t __load_start_engine_arm[], __load_stop_engine_arm[];
