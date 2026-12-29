@@ -53,6 +53,9 @@ class Loader(Probe):
         nm = subprocess.check_output(["arm-none-eabi-nm", build / "pa6-boot.elf"], text=True)
         self.sym = s = {name: int(addr, 16) for addr, _, name in
                         (row.split() for row in nm.splitlines() if len(row.split()) == 3)}
+        # The model stubs clock setup and IAP. Check the actual linked loader.
+        assert "BOARD_BootClockPLL100M" in s and "BOARD_BootClockPLL150M" not in s, \
+            "PA6 loader must stay at 100 MHz for ROM erase/program"
         self.cpu = c = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
         c.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M33)
         for base, size in [(0, 0xa0000), (0x20000000, 0x40000), (0x40000000, 0x110000),

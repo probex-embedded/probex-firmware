@@ -23,9 +23,12 @@ void lpc55_init(void)
     flash_config_t flash = {0};
     uid_valid = FLASH_Init(&flash) == kStatus_Success && FFR_Init(&flash) == kStatus_Success &&
                 FFR_GetUUID(&flash, (uint8_t *)uid) == kStatus_Success;
-    /* ROM flash/FFR access stays at 100 MHz. Board PA6 does not identify
-     * the silicon. Unknown revisions retain the 100 MHz profile. */
+    /* The loader uses ROM IAP throughout its lifetime. Erase and program
+     * require a system clock at or below 100 MHz (MCUXpresso fsl_iap.c). */
+#ifndef PA6_LOADER
+    /* Only the application on revision 1B uses the 150 MHz scan profile. */
     if (Chip_GetVersion() == 1U) BOARD_BootClockPLL150M();
+#endif
     /* MAIN_CLK = AHB. One free-running counter, independent of
      * either core's optional debug/trace hardware. No MAT pin is muxed. */
     CLOCK_AttachClk(kMAIN_CLK_to_CTIMER0);

@@ -1,6 +1,6 @@
 # MCU-Link Base PA6 自动更新
 
-仅用于 Embedded Artists MCU-Link Base PA6（LPC55S69JBD64）运行的 ProbeX。更新对象是探针。启动器仅使用 CPU0、USB1 和片内 Flash，不访问 J6 目标板或 J7 串口。本版采用单应用区直接写入。新版启动器、拖放和断电恢复流程已通过离线模型测试，尚待实机验证。此前的[实测记录](../Regions-PA6.zh-CN.md)使用旧布局。
+仅用于 Embedded Artists MCU-Link Base PA6（LPC55S69JBD64）运行的 ProbeX。更新对象是探针。启动器仅使用 CPU0、USB1 和片内 Flash，不访问 J6 目标板或 J7 串口。本版采用单应用区直接写入。启动器全程使用 100 MHz，满足 ROM IAP 擦写时钟要求。LPC55S69 1B 仅在应用中切换到 150 MHz。此前的[实测记录](../Regions-PA6.zh-CN.md)使用旧布局。
 
 ## 从旧版迁移
 
