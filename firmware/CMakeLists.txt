@@ -179,8 +179,14 @@ if(PROBEX_BOARD STREQUAL "akalink_lite")
         *(.dap_ilm.*)
     ]=])
     if(probex_nds_layout)
-        string(APPEND PROBEX_DISPATCH_LAYOUT "        . = MAX(., 0xa2be);")
+        # The old NDS Release offsets were 0x4a98 after the copy helpers
+        # and 0xa2be after dispatch. Reclaim 896 of the 908 bytes from the
+        # two cold copies and another 160 from JTAG acquisition. Move each
+        # following group by whole 32-byte blocks, never truncate growth.
+        set(PROBEX_LITE_COPY_BOUNDARY ". = MAX(., 0x4718);")
+        string(APPEND PROBEX_DISPATCH_LAYOUT "        . = MAX(., 0x9e9e);")
     endif()
+    string(CONFIGURE "${PROBEX_HOT_SECTIONS}" PROBEX_HOT_SECTIONS @ONLY)
 elseif(PROBEX_BOARD STREQUAL "hslink_pro")
     # The shared SWD reader is 32-byte aligned. Let the linker pad its
     # input section, without realigning the entire resident code region.
@@ -474,12 +480,19 @@ if(PROBEX_BOARD STREQUAL "hslink_pro" OR PROBEX_BOARD STREQUAL "akalink_lite")
         endif()
         sdk_compile_definitions(-DPROBEX_AKALINK_LITE=1 -DPROBEX_CDC_LOG_RX=1 -DPROBEX_CDC_SHARED_TDI_TDO=1)
         sdk_ld_options(-Wl,--emit-relocs)
-        target_compile_definitions(app PRIVATE PROBEX_DAP_ILM_SHARED=1 PROBEX_ENABLE_ARM_SWO=1)
+        target_compile_definitions(app PRIVATE PROBEX_DAP_ILM_SHARED=1 PROBEX_ENABLE_ARM_SWO=1
+            PROBEX_JTAG_ACQUIRE_XIP=1)
         sdk_app_src(boards/akalink_lite/board_backend.c boards/akalink_lite/log_uart.c)
     else()
         # Splitting the kernels must not promote the foreground RISC-V
         # command dispatcher and cJTAG setup code from Flash to ILM.
         target_compile_definitions(app PRIVATE PROBEX_SCAN_SHARED_XIP=1)
+        # Pro also uses this driver for SPI. Lite uses it only for RX
+        # setup and recovery. Its CDC TX path programs DMA directly.
+        set(probex_sdk_dma "$ENV{HPM_SDK_BASE}/drivers/src/hpm_dmav2_drv.c")
+        set_property(SOURCE "${probex_sdk_dma}" TARGET_DIRECTORY ${HPM_SDK_LIB}
+            APPEND PROPERTY COMPILE_OPTIONS
+            -include "${CMAKE_CURRENT_SOURCE_DIR}/ports/hpm/hpm_dma_ilm.h")
         sdk_ld_options("-Wl,--wrap=init_usb0_pins")
         sdk_app_src(boards/hslink_pro/hardware_version.c boards/hslink_pro/status_led.c)
         target_compile_definitions(app PRIVATE PROBEX_DAP_ILM_TAIL=1 PROBEX_ENABLE_SPI0_DMA=1
@@ -512,10 +525,6 @@ if(PROBEX_BOARD STREQUAL "hslink_pro" OR PROBEX_BOARD STREQUAL "akalink_lite")
         PROBEX_ENABLE_ARM_PACED_RTT=1
         PROBEX_LIMIT_DEBUG_ILM=1
     )
-    set(probex_sdk_dma "$ENV{HPM_SDK_BASE}/drivers/src/hpm_dmav2_drv.c")
-    set_property(SOURCE "${probex_sdk_dma}" TARGET_DIRECTORY ${HPM_SDK_LIB}
-        APPEND PROPERTY COMPILE_OPTIONS
-        -include "${CMAKE_CURRENT_SOURCE_DIR}/ports/hpm/hpm_dma_ilm.h")
     sdk_app_src(ports/hpm/arm_paced.c)
     target_compile_definitions(app PRIVATE
         "PROBER_USB_TYPE=PROBER_USB_TYPE_LITE"

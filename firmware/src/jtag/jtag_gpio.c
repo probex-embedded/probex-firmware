@@ -56,7 +56,11 @@ bool jtag_gpio_bind_dmi_stream_backend(jtag_dmi_stream_backend_t *backend)
     return probex_board_jtag_bind_dmi_stream_backend(s_jtag.profile_clock_hz, backend);
 }
 
+/* Acquisition configures a transport. Per-scan and timer callbacks
+ * keep their own placement regardless of this setup policy. */
+#ifndef PROBEX_JTAG_ACQUIRE_XIP
 PROBER_DEBUG_RAMFUNC
+#endif
 bool jtag_gpio_acquire(uint32_t clock_hz, bool arm)
 {
     uint32_t profile_clock_hz;

@@ -40,7 +40,12 @@
         *(.text.tunnel_arm_memory_kind .text.tunnel_riscv_debug_prefetch_samples)
         *(.text.probex_usb_take_protocol_reset_request .text.probex_board_debug_pins_clear_park)
         *_udivdi3.o(.text)
-        *(.text.usb_memcpy.* .text.rd_enable_autoexec .text.rd_allow_direct_data0_batch)
+        /* Local memcpy clones can have identical symbol names. Only the
+         * firmware-info and RV32 result-cache copies belong in XIP.
+         * Keep the scan, RTT, memory and CDC copies in their original order. */
+        *(EXCLUDE_FILE (*tunnel_control.c.obj *tunnel_rv32_native.c.obj) .text.usb_memcpy.*
+          .text.rd_enable_autoexec .text.rd_allow_direct_data0_batch)
+        @PROBEX_LITE_COPY_BOUNDARY@
         *(.text.rd_rtt_read_and_check .text.emit_periodic_memory_region_dump_chunk)
         *(.text.tunnel_riscv_debug_any_stream_active .text.trv_discard_sample_prefetch)
         *(.text.tunnel_reset_owned .text.is_recovery_takeover .text.jtag_paced_capture)

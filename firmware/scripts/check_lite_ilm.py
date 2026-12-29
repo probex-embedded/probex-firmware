@@ -4,6 +4,7 @@ import bisect
 import collections
 from pathlib import Path
 import re
+import struct
 import subprocess
 import sys
 
@@ -13,14 +14,11 @@ def dump(*args):
 
 
 functions = collections.defaultdict(list)
-xip = set()
 for line in dump('-t'):
     fields = line.split()
     if len(fields) >= 6 and fields[2] == 'F':
         addr, section, name = int(fields[0], 16), fields[3], fields[-1]
         functions[section].append((addr, name))
-        if addr >= 0x80000000:
-            xip.add(name)
 
 sections = {}
 for line in dump('-h'):
@@ -51,22 +49,75 @@ required = set("""
 if required - resident:
     sys.exit(f"Missing ILM callbacks: {sorted(required - resident)}")
 
+# objdump -r prints the same name for local copies of e.g. usb_memcpy
+# in unrelated translation units. Follow each ELF32 relocation's symbol
+# index instead. The section index also disambiguates equal overlay VMAs.
+def xip_references(data, resident_sections):
+    if data[:6] != b'\x7fELF\x01\x01' or struct.unpack_from('<HH', data, 16) != (2, 243):
+        sys.exit("Expected a little-endian RISC-V ELF32 executable")
+
+    # ELF32 Ehdr and Shdr offsets from the System V ABI. Only the final
+    # RV32 ELF is supported here. No dependency on a host ELF package.
+    header_offset, = struct.unpack_from('<I', data, 32)
+    header_size, count, names_index = struct.unpack_from('<HHH', data, 46)
+    section_header = struct.Struct('<10I')
+    symbol = struct.Struct('<IIIBBH')
+    relocation = struct.Struct('<IIi')
+    if header_size != section_header.size or not count:
+        sys.exit("Unsupported ELF section table")
+    Section = collections.namedtuple(
+        'Section', 'name kind flags addr offset size link info align entsize')
+    headers = [Section._make(section_header.unpack_from(data, header_offset + i * header_size))
+               for i in range(count)]
+
+    def string_at(table_index, offset):
+        start = headers[table_index].offset + offset
+        return data[start:data.index(b'\0', start)].decode('utf-8')
+
+    for rel in headers:
+        if rel.kind != 4:  # SHT_RELA, emitted by --emit-relocs
+            continue
+        # sh_info names the relocated section, sh_link its symbol table.
+        section = string_at(names_index, headers[rel.info].name)
+        if section not in resident_sections:
+            continue
+        symtab = headers[rel.link]
+        if (symtab.kind != 2 or symtab.entsize != symbol.size or
+                rel.entsize != relocation.size or rel.size % rel.entsize):
+            sys.exit(f"Invalid symbol or relocation table for {section}")
+
+        for offset in range(rel.offset, rel.offset + rel.size, rel.entsize):
+            address, info, _ = relocation.unpack_from(data, offset)
+            index, reloc_type = info >> 8, info & 0xff
+            if reloc_type == 0:  # R_RISCV_NONE
+                continue
+            if index >= symtab.size // symtab.entsize:
+                sys.exit(f"Invalid relocation symbol in {section}")
+            name, value, _, flags, _, target = symbol.unpack_from(
+                data, symtab.offset + index * symtab.entsize)
+            if (flags & 0xf) != 2 or not target or target >= count:  # STT_FUNC
+                continue
+            destination = headers[target]
+            if destination.addr < 0x80000000:
+                continue
+            if not destination.addr <= value < destination.addr + destination.size:
+                sys.exit(f"Function outside its section in {section}")
+            # In an executable r_offset already contains the full VMA.
+            yield section, address, reloc_type == 1, string_at(symtab.link, name)  # R_RISCV_32
+
+
+elf = Path(sys.argv[2])
+data = elf.read_bytes()
+callers = {section: sorted(symbols) for section, symbols in functions.items()
+           if section in ('.vectors', '.fast') or section.startswith('.scan_')}
 edges = set()
-for section, symbols in functions.items():
-    if section not in ('.vectors', '.fast') and not section.startswith('.scan_'):
-        continue
-    symbols.sort()
-    for line in dump('-r', '-j', section):
-        fields = line.split()
-        if len(fields) != 3 or not fields[1].startswith('R_RISCV_'):
-            continue
-        target = fields[2].split('+')[0]
-        if target not in xip or fields[1] == 'R_RISCV_NONE':
-            continue
-        addr = int(fields[0], 16) + bases[section]
-        index = bisect.bisect_right(symbols, (addr, '~')) - 1
-        caller = 'table' if fields[1] == 'R_RISCV_32' else symbols[index][1]
-        edges.add((caller, target))
+for section, address, is_pointer, target in xip_references(data, callers):
+    symbols = callers[section]
+    index = bisect.bisect_right(symbols, (address, '~')) - 1
+    if not is_pointer and index < 0:
+        sys.exit(f"Unresolved caller at {section} {address:#x}")
+    caller = 'table' if is_pointer else symbols[index][1]
+    edges.add((caller, target))
 
 # Keep the review at caller/callee granularity. A new caller of a cold routine
 # must be reviewed even if another caller already uses it during setup.
@@ -100,9 +151,7 @@ for section in images:
             sys.exit(f"{name} in {section}, expected {expected}")
 
 # Check the actual load bytes, including every rate image.
-elf = Path(sys.argv[2])
 binary = elf.with_suffix('.bin').read_bytes()
-data = elf.read_bytes()
 base = bases.get('.nor_cfg_option', bases['.start'])
 fast_end = bases['.fast'] + sections['.fast'][0]
 end = fast_end
