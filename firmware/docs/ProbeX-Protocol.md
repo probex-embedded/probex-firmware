@@ -771,6 +771,8 @@ Send CAPS with argument zero. If bit 7 is clear, keep the v1 flow without anothe
 
 This is the complete request set. On busy, timeout, query failure, invalid descriptor or unknown version or encoding, abort before START without fallback. For an accepted rate issue START once and check the returned actual baud. Profile 6 currently returns `01 06 01 00 10 27 00 00 00 12 7a 00 00 12 7a 00` (10000–8000000 inclusive). UART accuracy and sustained throughput depend on hardware and traffic.
 
+SWD block error receipt. Only a sampled invalid ACK on `MEM_READ`, `MEM_WRITE`, or `CORE_REGISTER_BATCH` with `IO_FAULT` permits the four-byte body `53 01 request ack` (hex). For a register batch this body replaces all results, including the count byte. The last two bytes identify the first failing request flags and three-bit ACK, including `000`. An empty error body does not prove loss of synchronization. Release the potential data phase before attempting a line reset. Reselect and verify the original DP before continuing. Never replay writes or reads with side effects.
+
 ### 7.2 Cortex-M Core Register Batch (`0x09`)
 
 Requires a **halted** core. Supports `1–16` ordered mixed read/write items (`kind=0` read, `kind=1` write), advertised by `ENUM_DEBUG_TRANSPORTS` feature `bit 7`. Read-only requests may extend to 32 items with bit 14 of 0x0A.

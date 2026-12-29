@@ -1813,6 +1813,22 @@ static void check_core_apv2(const probex_session_t *session)
     s_mem_failure_valid = false;
     assert(handle_arm_core_register_batch(session, &request, &s_reply) == PROBER_STATUS_IO_FAULT);
     assert(s_mem_step == s_mem_steps_count && !s_bus_open);
+    assert(s_reply.body_length != 4U); /* No ACK was sampled. */
+
+    /* A wire error replaces the register results, even for ACK 000. */
+    const uint8_t invalid_acks[] = {0U, 3U, 5U, 6U, 7U};
+    for (size_t i = 0; i < sizeof(invalid_acks) / sizeof(invalid_acks[0]); ++i) {
+        reset_wire();
+        set_mem_steps(steps, sizeof(steps) / sizeof(*steps));
+        s_mem_failure = 30U; /* AP DRW write to DCRSR for the first selector. */
+        s_mem_failure_ack = invalid_acks[i];
+        s_inject_swd_protocol_error = true;
+        assert(handle_arm_core_register_batch(session, &request, &s_reply) == PROBER_STATUS_IO_FAULT);
+        assert(!s_bus_open && s_mem_step == s_mem_failure + 1U);
+        const uint8_t expected[] = {0x53U, 1U, 13U, invalid_acks[i]};
+        assert(s_reply.body_length == sizeof(expected));
+        assert(memcmp(s_reply.body, expected, sizeof(expected)) == 0);
+    }
     reset_wire();
 }
 #endif

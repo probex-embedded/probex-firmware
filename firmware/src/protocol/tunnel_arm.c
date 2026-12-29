@@ -1015,6 +1015,24 @@ bool tunnel_arm_memory_queued(tunnel_arm_memory_kind_t kind)
     return body[11] == 0U && arm_dap_read_batch_matches(probex_load_le32(body), body[10]);
 }
 
+/* ADIv5/ADIv6 B4.2.5. A protocol error can reset the wire. Report the
+ * original request before a subsequent SELECT obscures the first fault.
+ * Partial core results are unusable once the AP window is lost. */
+static void report_swd_error(const probex_session_t *session, tunnel_reply_t *reply,
+                             probex_status_t status)
+{
+    if (status == PROBER_STATUS_IO_FAULT && g_arm_swd_error.sampled &&
+        tunnel_response_limit(session) >= 4U) {
+        /* Error-only SWD receipt: tag, version, failed request, sampled ACK.
+         * No success-path bytes or extra USB exchange. */
+        reply->body[0] = 0x53U;
+        reply->body[1] = 1U;
+        reply->body[2] = g_arm_swd_error.request;
+        reply->body[3] = g_arm_swd_error.ack;
+        reply->body_length = 4U;
+    }
+}
+
 static probex_status_t handle_arm_dap_memory(const probex_session_t *session, const tunnel_frame_t *request,
                                              tunnel_reply_t *reply)
 {
@@ -1071,6 +1089,8 @@ static probex_status_t handle_arm_dap_memory(const probex_session_t *session, co
     reply_status(reply, opcode, status);
     if (read && status == PROBER_STATUS_OK) {
         reply->body_length = words * 4U;
+    } else {
+        report_swd_error(session, reply, status);
     }
     return status;
 }
@@ -1347,9 +1367,20 @@ static probex_status_t handle_arm_core_register_batch(const probex_session_t *se
         probex_store_le32(result + 1U, item_status == PROBER_STATUS_OK && !write ? value : 0U);
     }
 
+    /* A line reset invalidates SELECT and posted reads. Preserve the first
+     * failure instead of writing DCRDR through a lost AP selection. */
+    if (!jtag && g_arm_swd_error.sampled) {
+        status = PROBER_STATUS_IO_FAULT;
+        window.restore = false;
+        goto close_batch;
+    }
     probex_status_t bank_restore = PROBER_STATUS_OK;
     if (banked)
         bank_restore = jtag_window ? arm_jtag_core_end(ap) : arm_dap_window_end();
+    if (!jtag && g_arm_swd_error.sampled) {
+        status = bank_restore;
+        goto close_batch;
+    }
     probex_status_t cleanup = status == PROBER_STATUS_OK && bank_restore == PROBER_STATUS_OK
                                   ? PROBER_STATUS_OK : arm_core_wait_register(batch, NULL, NULL);
     if (cleanup == PROBER_STATUS_OK) {
@@ -1371,6 +1402,7 @@ close_batch:
         arm_dap_close_batch();
     }
     reply->status = (uint8_t)status;
+    report_swd_error(session, reply, status);
     return status;
 }
 
