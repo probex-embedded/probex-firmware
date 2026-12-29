@@ -341,11 +341,35 @@ def recovery_reports(p):
     print("PASS  APv2 legacy/v1/v2 fault receipt after cached bank read")
 
 
+def check_rtt(p):
+    """A real up-read and down-write through one APv2 window per command."""
+    control, buffer = 0x20000000, 0x20001000
+    header = [0x47474553, 0x52205245, 0x5454, 0, 1, 1]  # SEGGER RTT
+    for down in (False, True):
+        descriptor = control + (48 if down else 24)
+        ring = [0, buffer, 64, 0 if down else 4, 0, 0]
+        data = [0x44434241]
+        w = Wire(p)
+        w.setup(long=False)
+        w.window(control, header, False)
+        w.window(descriptor, ring, False)
+        w.window(buffer, data, down)
+        w.window(control, header, False)
+        w.window(descriptor, ring, False)
+        w.window(descriptor + (12 if down else 16), [4], True)
+        w.close()
+        body = pack("<IIHBBQ", control, HZ, 4, 0, 0xc0 if down else 0x40, BASE)
+        reply = w.send(8, body + (b"ABCD" if down else b""))
+        assert reply == pack("<HHII", 4, 0, 0 if down else 4, 4) + (b"" if down else b"ABCD")
+    print("PASS  SWD APv2 RTT up/down, payload, offsets and CSW restore")
+
+
 def check_apv2(p):
     caps = p.control(10, tunnel=3)
     assert caps[:4] == bytes([1, 16, 0, 0])
     assert p.control(10, b"\x02", 3) == bytes([2, 16, 0x3f, 0])+caps[4:]
     assert int.from_bytes(caps[4:6], "little") & 0x420 == 0x420
+    check_rtt(p)
     recovery_reports(p)
     reject_invalid(p)
     selection(p, False)
