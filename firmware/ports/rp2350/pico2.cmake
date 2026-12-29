@@ -49,6 +49,11 @@ set(port_sources boards/pico2/board_profile.c boards/pico2/wire.c boards/pico2/c
     ports/rp2350/pal.c ports/rp2350/cdc.c src/protocol/tunnel_arm_native.c
     src/protocol/riscv/tunnel_rv32_native.c)
 set_source_files_properties(${port_sources} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Werror")
+# The entire image runs from SRAM. Keep the 16 KiB stacks and USB queues
+# intact by sizing the RISC-V command handlers separately from the timed
+# DMI, sampling and PIO paths.
+set_property(SOURCE src/protocol/riscv/tunnel_riscv.c src/protocol/riscv/tunnel_rv32_native.c
+    APPEND PROPERTY COMPILE_OPTIONS -Os)
 add_executable(probex ${PROBEX_CORE_C_SOURCES} ${PROBEX_PORTABLE_MEM_SOURCE}
     boards/common/swd_wire.c ${port_sources}
     ${usb}/core/usbd_core.c ${usb}/class/cdc/usbd_cdc_acm.c ports/rp2350/usb.c)
