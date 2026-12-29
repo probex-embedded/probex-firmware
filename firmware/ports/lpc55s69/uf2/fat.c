@@ -5,6 +5,19 @@
 /* 8 MiB FAT16 superfloppy. Writes are a stream of UF2 blocks, not storage. */
 static const char info[] =
     "UF2 Bootloader 2.0\r\nModel: ProbeX MCU-Link PA6\r\nBoard-ID: mcu_link_pa6\r\n";
+/* Fixed file size keeps the directory entry stable as the status changes. */
+static const char *const messages[] = {
+    [UPDATE_IDLE] = "Ready",
+    [UPDATE_RECEIVING] = "Receiving",
+    [UPDATE_VERIFYING] = "Verifying",
+    [UPDATE_INVALID] = "Invalid UF2 or incompatible PA6 layout",
+    [UPDATE_CONFLICT] = "Different file or conflicting block. Reconnect before retrying",
+    [UPDATE_FLASH_ERROR] = "Flash I/O failed. Reconnect and copy the complete file",
+    [UPDATE_VERIFY_ERROR] = "Verification failed. Copy the complete file again",
+    [UPDATE_COMMIT_ERROR] = "Manifest write failed. Copy the complete file again",
+};
+enum { INFO_LENGTH = 160 };
+
 static void put16(uint8_t *p, unsigned v) { p[0] = v; p[1] = v >> 8; }
 void fat_read(uint32_t lba, uint8_t *b)
 {
@@ -34,8 +47,12 @@ void fat_read(uint32_t lba, uint8_t *b)
         memcpy(b+32, "INFO_UF2TXT", 11);
         b[43] = 0x21;
         put16(b+58, 2);
-        put16(b+60, sizeof(info)-1);
+        put16(b+60, INFO_LENGTH);
     } else if (lba == 133) {
+        memset(b, ' ', INFO_LENGTH);
         memcpy(b, info, sizeof(info)-1);
+        const char *message = messages[transfer_status()];
+        memcpy(b + sizeof(info)-1, message, strlen(message));
+        memcpy(b + INFO_LENGTH-2, "\r\n", 2);
     }
 }

@@ -18,8 +18,8 @@ target_compile_definitions(pa6-boot PRIVATE CPU_LPC55S69JBD64_cm33_core0 __START
 target_compile_options(pa6-boot PRIVATE ${arch} -Os -ffunction-sections -fdata-sections)
 target_link_options(pa6-boot PRIVATE ${arch} -nostartfiles --specs=nano.specs --specs=nosys.specs
     -Wl,--gc-sections,--print-memory-usage,-Map=pa6-boot.map
-    -Wl,--defsym=__stack_size__=16384,--defsym=__use_shmem__=1 -T${sdk_linker})
-set_target_properties(pa6-boot PROPERTIES SUFFIX ".elf" LINK_DEPENDS "${sdk_linker}")
+    -Wl,--defsym=__stack_size__=16384,--defsym=__use_shmem__=1 -T${boot_linker})
+set_target_properties(pa6-boot PROPERTIES SUFFIX ".elf" LINK_DEPENDS "${boot_linker}")
 add_custom_target(pa6-uf2 ALL
     COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:pa6-boot> pa6-boot.bin
     COMMAND ${Python3_EXECUTABLE} ${boot_dir}/pa6_uf2.py pack pa6-boot.bin probex-mcu-link-pa6.bin

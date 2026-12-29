@@ -21,6 +21,8 @@ def check_vectors(image, start, maximum):
     if (sp != 0x20031800 or not reset & 1 or
             not start + 512 <= reset < start + len(image)):
         raise ValueError(f"Wrong vector table for 0x{start:x}")
+    if struct.unpack_from("<4I", image, 0x1f0) != (BOARD, MAGIC, start, APP + CAPACITY):
+        raise ValueError(f"Wrong PA6 direct-write layout or role for 0x{start:x}")
 
 
 def encode(app):
@@ -96,6 +98,7 @@ def query(dev, seq, op, body=b""):
 
 
 def application(dev, enter=False, expected=None):
+    import usb.core
     import usb.util
     usb.util.claim_interface(dev, 0)
     try:
@@ -111,6 +114,12 @@ def application(dev, enter=False, expected=None):
             offset += length
         print(dev.serial_number, *fields)
         if enter:
+            try:
+                record = bytes(dev.ctrl_transfer(0xc0, 0x53, 0x5041, 6, 16, timeout=2000))
+            except usb.core.USBError as exc:
+                raise RuntimeError("Cannot confirm PA6 layout. Check USB or install factory via J3 ISP.") from exc
+            if record[:8] != struct.pack("<II", MAGIC, BOARD) or len(record) != 16:
+                raise RuntimeError("Legacy or missing PA6 manifest. Install factory via J3 ISP.")
             query(dev, 3, 10, b"\2")
         elif expected is not None:
             actual = bytes(dev.ctrl_transfer(0xc0, 0x53, 0x5041, 6, 16, timeout=2000))

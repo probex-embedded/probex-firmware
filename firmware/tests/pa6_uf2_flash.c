@@ -61,7 +61,7 @@ int main(int argc, char **argv)
     assert(!operations);
     for (unsigned i = 0; i < size; i += PAGE) {
         memcpy(block, blob + i, PAGE);
-        block[32] ^= 1;
+        block[42] ^= 1;
         assert(receive_block(block));
     }
     assert(transfer_complete() && !seal_transfer() && !select_app());

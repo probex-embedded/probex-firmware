@@ -113,8 +113,15 @@ int usbd_msc_sector_write(uint8_t bus, uint8_t lun, uint32_t sector, uint8_t *da
 {
     (void)bus; (void)lun;
     if (sector >= DISK_SECTORS || len != PAGE) return -1;
-    (void)accept(data); /* Ignore FAT metadata and unrelated files. */
-    return 0;
+    /* FAT housekeeping and unrelated files must remain writable. Two
+     * surviving magic words also identify a damaged UF2 sector. CherryUSB
+     * maps a failed write to WRITE FAULT and a failed command status. */
+    uint32_t start[2], end;
+    memcpy(start, data, sizeof(start));
+    memcpy(&end, data + PAGE - 4, sizeof(end));
+    unsigned matches = (start[0] == 0x0a324655) + (start[1] == 0x9e5d5157) + (end == 0x0ab16f30);
+    if (matches < 2) return 0;
+    return accept(data) ? 0 : -1;
 }
 
 /* Device-level vendor OUT requests do not claim or detach the MSC driver. */
@@ -130,7 +137,16 @@ static int vendor(uint8_t bus, struct usb_setup_packet *s, uint8_t **data, uint3
 }
 
 void probex_usb_vendor_in_aborted(void) {}
-void probex_usb_on_hw_bus_reset(void) {}
+void probex_usb_on_hw_bus_reset(void)
+{
+    /* Reset releases an incomplete file. Do not cancel a pending commit
+     * or lose the last asynchronous error on re-enumeration. */
+    if (!complete && (transfer_status() == UPDATE_RECEIVING ||
+                      transfer_status() == UPDATE_CONFLICT ||
+                      transfer_status() == UPDATE_INVALID ||
+                      transfer_status() == UPDATE_FLASH_ERROR))
+        transfer_clear();
+}
 bool probex_usb_on_ep0_setup_precheck(uint8_t bus, const uint8_t *s, bool *drain)
 {
     *drain = s[0] == 0 && s[1] == USB_REQUEST_SET_CONFIGURATION;
@@ -183,8 +199,7 @@ int main(void)
                 while (probex_pal_cycles32_now() - start < SystemCoreClock / 20) {}
                 NVIC_SystemReset();
             }
-            transfer_clear();
-            complete = false;
+            complete = false; /* Keep the failure visible on the volume. */
         }
         __enable_irq();
     }

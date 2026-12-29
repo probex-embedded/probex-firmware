@@ -127,7 +127,7 @@ class Loader(Probe):
     def deliver_mailbox(self):
         pass
 
-    def scsi(self, lba, block=None):
+    def scsi(self, lba, block=None, failed=False):
         cmd = struct.pack(">BBIBHB", 0x2a if block else 0x28, 0, lba, 0, 1, 0)
         cbw = struct.pack("<4sIIBBB16s", b"USBC", 17, 512, 0 if block else 128, 0, 10, cmd)
         self.transfer(4, cbw)
@@ -137,7 +137,7 @@ class Loader(Probe):
                 self.transfer(4, block[i:i+self.mps])
             else:
                 result += self.transfer(3)
-        assert self.transfer(3) == struct.pack("<4sIIB", b"USBS", 17, 0, 0)
+        assert self.transfer(3) == struct.pack("<4sIIB", b"USBS", 17, 512 if failed else 0, int(failed))
         return result
 
     def send(self, block):
@@ -217,6 +217,45 @@ def test(build):
         assert q.cpu.mem_read(0x8fe00, 16) == meta and not q.blank
         print("PASS  MSC read, direct update, manifest, boot vectors, speed", speed)
 
+
+
+def compatibility_test(build):
+    boot = (build / "pa6-boot.bin").read_bytes()
+    app = (build / "probex-mcu-link-pa6.bin").read_bytes()
+    for binary, origin, limit in ((boot, 0, uf2.APP), (app, uf2.APP, uf2.CAPACITY)):
+        uf2.check_vectors(binary, origin, limit)
+        for field in range(0x1f0, 0x200, 4):
+            wrong = bytearray(binary)
+            wrong[field] ^= 1
+            try:
+                uf2.check_vectors(wrong, origin, limit)
+            except ValueError as exc:
+                assert "layout" in str(exc)
+            else:
+                raise AssertionError("Wrong PA6 role or layout accepted")
+
+    factory = (build / "pa6-factory.bin").read_bytes()
+    image = struct.pack("<II", 0x20031800, 0x10201) + app[8:512] + bytes(512)
+    first, _ = uf2.encode(image)
+    second, manifest = uf2.encode(image[:-1] + b"B")
+    p = Loader(build, factory, True, 2)
+    p.scsi(134, first[:512])
+    p.scsi(135, first[512:1024])
+    p.scsi(134, second[:512], failed=True)
+    assert b"Different file" in p.scsi(133)
+
+    # Reconnect before switching files. A complete file stays bound
+    # during the short delay before the loader commits its manifest.
+    p.interrupt(1 << 31, 1 << 26)
+    p.descriptor(0x100)
+    p.descriptor(0x200)
+    p.setup(0, 9, 1)
+    assert p.transfer(1) == b""
+    for pos in range(0, len(second), 512):
+        p.scsi(134 + pos // 512, second[pos:pos+512])
+    p.scsi(134, first[:512], failed=True)
+    assert p.finish()[0x8fe00:0x8fe10] == manifest
+    print("PASS  image roles, file selection across reconnect and pending commit")
 
 
 def host_test(build):
@@ -308,6 +347,7 @@ def host_test(build):
 
 
 if __name__ == "__main__":
+    compatibility_test(Path(sys.argv[1]))
     flash_model(Path(sys.argv[1]))
     test(Path(sys.argv[1]))
     host_test(Path(sys.argv[1]))

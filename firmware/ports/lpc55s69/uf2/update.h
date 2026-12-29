@@ -25,6 +25,11 @@ bool page_write(uint32_t addr, const uint8_t *data);
 
 uint32_t crc32_update(uint32_t crc, const void *data, unsigned size);
 bool select_app(void);
+typedef enum {
+    UPDATE_IDLE, UPDATE_RECEIVING, UPDATE_VERIFYING, UPDATE_INVALID,
+    UPDATE_CONFLICT, UPDATE_FLASH_ERROR, UPDATE_VERIFY_ERROR, UPDATE_COMMIT_ERROR
+} update_status_t;
+update_status_t transfer_status(void);
 bool receive_block(const uint8_t *sector);
 bool transfer_complete(void);
 void transfer_clear(void);
