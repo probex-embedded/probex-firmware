@@ -95,9 +95,10 @@ target_compile_definitions(probex PRIVATE PA6_FAST_USB_APP CPU_LPC55S69JBD64_cm3
 # Both cores execute this image. CPU1 lacks the DSP and FP extensions.
 set(arch -mcpu=cortex-m33+nodsp -mthumb -mfloat-abi=soft)
 target_compile_options(probex PRIVATE ${arch} -O2 -ffunction-sections -fdata-sections)
-# Keep UF2 slots unchanged. Optimize cold native command dispatch for
-# size, leaving the wire engines and the sample loop at -O2.
+# Keep UF2 slots unchanged. Optimize command dispatch, program buffer,
+# reset and trigger code for size. Keep wire engines and sampling at -O2.
 set_property(SOURCE ${native_sources} src/protocol/riscv/tunnel_riscv.c src/protocol/tunnel_arm.c
+    src/target/riscv/riscv_debug_progbuf.c src/target/riscv/riscv_debug_reset.c src/target/riscv/riscv_debug_trigger.c
     APPEND PROPERTY COMPILE_OPTIONS -Os)
 # Keep cold request handlers out of the SRAMX dispatcher.
 set_property(SOURCE src/protocol/tunnel_arm.c APPEND PROPERTY COMPILE_OPTIONS -fno-inline-functions-called-once)
