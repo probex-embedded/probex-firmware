@@ -366,7 +366,7 @@ probex_status_t tunnel_dispatch_request(probex_session_t *session, const tunnel_
     const bool owns_debug_batch = probex_stream_owns_debug_batch();
     if (!owns_debug_batch) {
         if (tunnel_arm_memory_kind(request) == TUNNEL_ARM_MEMORY_NONE)
-            arm_dap_close_batch();
+            arm_dap_release_batch();
         if (request->tunnel_id != PROBER_TUNNEL_ARM || request->opcode != ARM_OP_SWJ_PINS)
             tunnel_arm_release_swj_pins();
     }
@@ -842,7 +842,9 @@ void probex_protocol_engine_poll(void (*sample_poll)(bool wait))
          * Check the FIFO only after releasing the current frame. */
         if (request.tunnel_id != PROBER_TUNNEL_GPIO && !probex_stream_owns_debug_batch()) {
             if (status != PROBER_STATUS_OK) {
-                arm_dap_close_batch();
+                /* A rejected next frame can inherit a completed queued read.
+                 * The DAP layer already aborts any failed wire transaction. */
+                arm_dap_release_batch();
                 if (arm_memory != TUNNEL_ARM_MEMORY_NONE)
                     probex_board_debug_pins_clear_park();
             } else if (arm_memory != TUNNEL_ARM_MEMORY_NONE && !tunnel_arm_memory_queued(arm_memory)) {
@@ -924,7 +926,7 @@ void probex_protocol_engine_poll(void (*sample_poll)(bool wait))
     }
 
     if (!probex_stream_owns_debug_batch())
-        arm_dap_close_batch();
+        arm_dap_release_batch();
 
     /* Check readiness once per turn. Newly ready slots get the next turn. */
     if (!stream_checked && service_stream_frame(sample_poll) && paced)

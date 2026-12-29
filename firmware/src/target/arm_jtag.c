@@ -784,7 +784,6 @@ static bool mem_burst(unsigned words, const uint8_t *write, uint8_t *read, uint3
     return true;
 }
 
-#ifdef PROBEX_ARM_APV2_BLOCK
 /* One incrementing ADIv6 window. The first DRW retires TAR. Drain and
  * check sticky status before another TAR or any change to the AP bank. */
 probex_status_t arm_jtag_apv2_window(uint32_t address, unsigned words, const uint8_t *write, uint8_t *read)
@@ -815,7 +814,6 @@ failed:
     /* The AP owner must still be able to perform bounded cleanup. */
     return probex_usb_protocol_reset_pending() ? PROBER_STATUS_CANCELLED : PROBER_STATUS_IO_FAULT;
 }
-#endif
 
 #ifdef PROBEX_ARM_MEM_PIPELINE
 /* SELECT and non-incrementing CSW are owned by the current DFP run.

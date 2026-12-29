@@ -148,8 +148,9 @@ class Wire:
             # A high-speed burst stops at every conditional DR boundary.
         else:
             # PA6 advertises no common idle credit across its packet paths.
-            # Successful managed batches add one stop tail. Faults abort.
-            tail = [0] * 8 if self.expected and status == 0 else []
+            # A checked CFG read can reject a wide address (UNAVAILABLE).
+            # It owns the same stop tail as a successful transfer.
+            tail = [0] * 8 if self.expected and status in (0, 13) else []
             p.check_swd(self.expected + tail)
         return reply
 
@@ -341,15 +342,18 @@ def recovery_reports(p):
     print("PASS  APv2 legacy/v1/v2 fault receipt after cached bank read")
 
 
-def check_rtt(p):
+def check_rtt(p, jtag=False, bypass=False):
     """A real up-read and down-write through one APv2 window per command."""
     control, buffer = 0x20000000, 0x20001000
+    for flags in (0x60, 0x40 if jtag else 0x20):
+        body = pack("<IIHBBQ", control, HZ, 4, 0, flags, BASE)
+        assert not Wire(p, jtag, bypass).send(8, body, 2)
     header = [0x47474553, 0x52205245, 0x5454, 0, 1, 1]  # SEGGER RTT
     for down in (False, True):
         descriptor = control + (48 if down else 24)
         ring = [0, buffer, 64, 0 if down else 4, 0, 0]
         data = [0x44434241]
-        w = Wire(p)
+        w = Wire(p, jtag, bypass)
         w.setup(long=False)
         w.window(control, header, False)
         w.window(descriptor, ring, False)
@@ -358,16 +362,16 @@ def check_rtt(p):
         w.window(descriptor, ring, False)
         w.window(descriptor + (12 if down else 16), [4], True)
         w.close()
-        body = pack("<IIHBBQ", control, HZ, 4, 0, 0xc0 if down else 0x40, BASE)
+        body = pack("<IIHBBQ", control, HZ, 4, 0, (0x20 if jtag else 0x40) | (0x80 if down else 0), BASE)
         reply = w.send(8, body + (b"ABCD" if down else b""))
         assert reply == pack("<HHII", 4, 0, 0 if down else 4, 4) + (b"" if down else b"ABCD")
-    print("PASS  SWD APv2 RTT up/down, payload, offsets and CSW restore")
+    print("PASS ", "JTAG" if jtag else "SWD", "APv2 RTT up/down, payload, offsets and CSW restore")
 
 
 def check_apv2(p):
     caps = p.control(10, tunnel=3)
     assert caps[:4] == bytes([1, 16, 0, 0])
-    assert p.control(10, b"\x02", 3) == bytes([2, 16, 0x3f, 0])+caps[4:]
+    assert p.control(10, b"\x02", 3) == bytes([2, 16, 0x7f, 0])+caps[4:]
     assert int.from_bytes(caps[4:6], "little") & 0x420 == 0x420
     check_rtt(p)
     recovery_reports(p)
@@ -396,6 +400,7 @@ def check_apv2(p):
     block(p, False, False, 0x3f8, 20, sticky=True)
     for bypass in (False, True):
         attach(p, bypass, HZ)
+        check_rtt(p, True, bypass)
         for write in (False, True):
             block(p, True, write, 0x3f8, 20, bypass)
             block(p, True, write, 0xfffffff8, 19, bypass, wide=True)

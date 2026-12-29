@@ -693,7 +693,16 @@ static bool batch_mem_data(batch_access_t *access, uint32_t words[2], bool wide,
 
 /* Only the owner may touch SELECT/CSW between open and close. Keep
  * CSW protection attributes from the target or its DFP security view. */
-static probex_status_t apv2_open(arm_dap_apv2_window_t *window, bool jtag, uint64_t base,
+static inline bool swd_checks_each_window(void)
+{
+#ifdef PROBEX_ARM_APV2_BLOCK
+    return true;
+#else
+    return false;
+#endif
+}
+
+static probex_status_t configure_apv2(arm_dap_apv2_window_t *window, bool jtag, uint64_t base,
                                    bool increment, bool require_long)
 {
     *window = (arm_dap_apv2_window_t){.jtag = jtag};
@@ -735,16 +744,28 @@ static probex_status_t apv2_open(arm_dap_apv2_window_t *window, bool jtag, uint6
         if (!(csw & 0x40U) || (csw & mask) != mode)
             return PROBER_STATUS_UNAVAILABLE;
     }
-#ifdef PROBEX_ARM_APV2_BLOCK
     /* The block path writes and verifies TAR_HIGH before its first window. */
-    if (increment) return PROBER_STATUS_OK;
-#endif
+    /* Retain the single TAR_HIGH clear for ordinary 32-bit SWD. Only
+     * JTAG, wide addresses and the pipelined port require readback. */
+    if (increment && (jtag || require_long || swd_checks_each_window()))
+        return PROBER_STATUS_OK;
     if ((cfg & AP_CFG_LONG_ADDRESS) && !batch_write(&access, AP_TAR_HIGH_W, 0U)) {
         const bool restore = window->restore && access.wait_aborted;
         window->restore = false;
         return restore ? batch_wait_restore(&access, window->saved_csw) : access.status;
     }
     return PROBER_STATUS_OK;
+}
+
+/* Preserve wire completion independently of the command result. A verified
+ * but unsuitable AP, CSW or address width returns UNAVAILABLE after a
+ * completed access. A failed exchange must never authorize more clocks. */
+static probex_status_t apv2_open(arm_dap_apv2_window_t *window, bool jtag, uint64_t base,
+                                bool increment, bool require_long)
+{
+    const probex_status_t status = configure_apv2(window, jtag, base, increment, require_long);
+    window->failed = status != PROBER_STATUS_OK && status != PROBER_STATUS_UNAVAILABLE;
+    return status;
 }
 
 probex_status_t arm_dap_apv2_open(arm_dap_apv2_window_t *window, bool jtag, uint64_t base)
@@ -1210,8 +1231,10 @@ void arm_dap_close_batch(void)
 
 void arm_dap_release_batch(void)
 {
+    /* Only a retained, drained memory batch may be released here.
+     * Posted sample streams own their own flush and CSW restoration. */
     if (s_swd.open)
-        end_swd(SWD_RELEASE);
+        end_swd(s_swd.window || s_swd.sampling ? SWD_ABORT : SWD_RELEASE);
 }
 
 void arm_dap_finish_batch(void)
@@ -1229,6 +1252,17 @@ void arm_dap_end_swd(bool drained)
 {
     /* Raw SWJ callers own the exact bit count. */
     end_swd(drained ? SWD_PARK : SWD_ABORT);
+}
+
+/* ADIv5 IHI 0031G and ADIv6 IHI 0074D B4.1.1, quoted at end_swd.
+ * A register timeout or an invalid RTT descriptor says nothing about the
+ * final wire response. CSW restoration can itself be the last packet. */
+probex_status_t arm_dap_finish_apv2(arm_dap_apv2_window_t *window)
+{
+    const probex_status_t restore = arm_dap_apv2_close(window);
+    if (!window->jtag)
+        arm_dap_end_swd(restore == PROBER_STATUS_OK && !window->failed);
+    return restore;
 }
 
 static probex_status_t swd_fault(void)
@@ -1351,14 +1385,14 @@ probex_status_t arm_dap_prepare_read_batch(uint32_t hz, uint8_t ap)
 {
     if (arm_jtag_selected() || arm_dap_read_batch_matches(hz, ap))
         return PROBER_STATUS_OK;
-    arm_dap_close_batch();
+    arm_dap_release_batch();
     return open_swd_ap(hz, ap, false, true);
 }
 
 #ifdef PROBEX_ENABLE_ARM_STRICT_DUMP
 probex_status_t arm_dap_sample_regions_begin(uint32_t hz, uint8_t ap)
 {
-    arm_dap_close_batch();
+    arm_dap_release_batch();
     return open_swd_ap(hz, ap, false, true);
 }
 
@@ -1395,8 +1429,8 @@ probex_status_t arm_dap_sample_apv2_end(arm_dap_apv2_window_t *window, uint32_t 
             status = arm_dap_apv2_close(window);
         }
     }
-    if (status == PROBER_STATUS_OK && !window->failed)
-        arm_dap_release_batch();
+    if (s_swd.open && status == PROBER_STATUS_OK && !window->failed)
+        end_swd(SWD_RELEASE);
     else
         arm_dap_close_batch();
     return status;
@@ -1405,7 +1439,7 @@ probex_status_t arm_dap_sample_apv2_end(arm_dap_apv2_window_t *window, uint32_t 
 probex_status_t arm_dap_sample_apv2_begin(arm_dap_apv2_window_t *window, uint32_t hz,
                                          uint64_t base, uint32_t address, bool banked)
 {
-    arm_dap_close_batch();
+    arm_dap_release_batch();
     if (!probex_board_swd_prepare_clock(hz) || probex_usb_protocol_reset_pending() || !probex_swd_start(hz))
         return PROBER_STATUS_UNAVAILABLE;
     s_swd.open = true;
@@ -1422,8 +1456,9 @@ probex_status_t arm_dap_sample_apv2_begin(arm_dap_apv2_window_t *window, uint32_
         }
     }
     if (status != PROBER_STATUS_OK) {
-        /* Teardown may succeed even though the opening transfer failed. */
-        window->failed = true;
+        /* A rejected mode can still leave a fully drained DP. */
+        if (status != PROBER_STATUS_UNAVAILABLE)
+            window->failed = true;
         (void)arm_dap_sample_apv2_end(window, (uint32_t)base);
     }
     return status;
@@ -1431,7 +1466,7 @@ probex_status_t arm_dap_sample_apv2_begin(arm_dap_apv2_window_t *window, uint32_
 
 probex_status_t arm_dap_sample_begin(uint32_t hz, uint8_t ap, uint32_t address)
 {
-    arm_dap_close_batch();
+    arm_dap_release_batch();
     if (arm_jtag_selected())
         return arm_jtag_sample_begin(ap, address);
     const probex_status_t status = open_swd_ap(hz, ap, false, false);
@@ -1603,7 +1638,6 @@ probex_status_t dap_memory(uint32_t hz, uint8_t ap, uint32_t address, unsigned w
     return PROBER_STATUS_OK;
 }
 
-#ifdef PROBEX_ARM_APV2_BLOCK
 /* A truncated or ignored high word must never redirect a block write. */
 static probex_status_t apv2_high(arm_dap_apv2_window_t *window, uint32_t upper)
 {
@@ -1619,7 +1653,6 @@ static probex_status_t apv2_high(arm_dap_apv2_window_t *window, uint32_t upper)
     return actual == upper ? PROBER_STATUS_OK : PROBER_STATUS_IO_FAULT;
 }
 
-#endif
 
 static probex_status_t apv2_window_failure(arm_dap_apv2_window_t *window, batch_access_t *access)
 {
@@ -1691,21 +1724,27 @@ static probex_status_t apv2_swd_window(arm_dap_apv2_window_t *window, uint32_t a
 probex_status_t arm_dap_rtt_apv2_begin(arm_dap_apv2_window_t *window, uint32_t hz, uint64_t base)
 {
     arm_dap_release_batch();
-    if (!probex_board_swd_prepare_clock(hz) || !probex_swd_start(hz))
+    const bool jtag = arm_jtag_selected();
+    if (jtag) {
+        if (!arm_jtag_dap_in_idle() || !arm_jtag_uses_protocol_v1())
+            return PROBER_STATUS_UNAVAILABLE;
+    } else if (!probex_board_swd_prepare_clock(hz) || !probex_swd_start(hz)) {
         return PROBER_STATUS_UNAVAILABLE;
+    }
 
-    probex_status_t status = apv2_open(window, false, base, true, false);
-#ifdef PROBEX_ARM_APV2_BLOCK
-    if (status == PROBER_STATUS_OK && window->long_address)
+    probex_status_t status = apv2_open(window, jtag, base, true, false);
+    if (status == PROBER_STATUS_OK && window->long_address &&
+        (jtag || swd_checks_each_window()))
         status = apv2_high(window, 0U);
-#endif
     /* Byte edges use the normal data phase. Refuse ORUNDETECT before
      * reading the ring rather than mixing two incompatible wire formats. */
     if (status == PROBER_STATUS_OK && window->overrun)
         status = PROBER_STATUS_UNAVAILABLE;
     if (status != PROBER_STATUS_OK) {
-        (void)arm_dap_apv2_close(window);
-        arm_dap_end_swd(false);
+        if (status != PROBER_STATUS_UNAVAILABLE)
+            window->failed = true;
+        const probex_status_t cleanup = arm_dap_finish_apv2(window);
+        if (cleanup != PROBER_STATUS_OK) return cleanup;
     }
     return status;
 }
@@ -1720,7 +1759,8 @@ probex_status_t arm_dap_rtt_apv2_transfer(arm_dap_apv2_window_t *window, uint32_
         probex_status_t status = batch_safety();
         if (status != PROBER_STATUS_OK)
             return status;
-        status = apv2_swd_window(window, address, count, write, read, burst, true);
+        status = window->jtag ? arm_jtag_apv2_window(address, count, write, read)
+                              : apv2_swd_window(window, address, count, write, read, burst, true);
         if (status != PROBER_STATUS_OK)
             return status;
         words -= count;
@@ -1740,18 +1780,12 @@ probex_status_t arm_dap_apv2_memory(uint32_t hz, bool jtag, uint64_t base, uint6
         (address & 3U) || address > UINT64_MAX - (4U * words - 1U) ||
         (base & 0xfffU) || (base >> 52U))
         return PROBER_STATUS_INVALID_ARGUMENT;
-#ifndef PROBEX_ARM_APV2_BLOCK
-    if (jtag || address + 4U * words - 1U > UINT32_MAX)
-        return PROBER_STATUS_INVALID_ARGUMENT;
-#endif
-    arm_dap_close_batch();
-#ifdef PROBEX_ARM_APV2_BLOCK
+    arm_dap_release_batch();
     if (jtag) {
         if (!arm_jtag_active() || !arm_jtag_dap_in_idle()) return PROBER_STATUS_INVALID_STATE;
         if (!arm_jtag_uses_protocol_v1()) return PROBER_STATUS_UNAVAILABLE;
         if (debug_transport_get_status().clock_hz != hz) return PROBER_STATUS_INVALID_ARGUMENT;
     }
-#endif
     if (!jtag && (!probex_board_swd_prepare_clock(hz) || !probex_swd_start(hz))) {
         return PROBER_STATUS_UNAVAILABLE;
     }
@@ -1764,18 +1798,16 @@ probex_status_t arm_dap_apv2_memory(uint32_t hz, bool jtag, uint64_t base, uint6
      * starts with TAR and is drained before touching either half again. */
     const unsigned burst = mem_ap_burst_words(hz);
     const bool opened = status == PROBER_STATUS_OK;
-#ifdef PROBEX_ARM_APV2_BLOCK
+    const bool verify_high = window.long_address && (jtag || require_long || swd_checks_each_window());
     bool high_valid = false, clear_high = false;
     uint32_t high = 0;
-#endif
     while (status == PROBER_STATUS_OK && words) {
         if ((status = batch_safety()) != PROBER_STATUS_OK) break;
         const uint32_t low = (uint32_t)address;
         const unsigned room = (MEM_AP_TAR_WINDOW_BYTES - low % MEM_AP_TAR_WINDOW_BYTES) / 4U;
         const unsigned count = MIN(words, room);
-#ifdef PROBEX_ARM_APV2_BLOCK
         const uint32_t upper = address >> 32U;
-        if (window.long_address && (!high_valid || upper != high)) {
+        if (verify_high && (!high_valid || upper != high)) {
             clear_high = true;
             status = apv2_high(&window, upper);
             if (status != PROBER_STATUS_OK) break;
@@ -1784,12 +1816,10 @@ probex_status_t arm_dap_apv2_memory(uint32_t hz, bool jtag, uint64_t base, uint6
             clear_high = high != 0;
         }
         /* A target may increment across bit 31 even on the last DRW. */
-        if (window.long_address && low > UINT32_MAX - 4U * count) clear_high = true;
+        if (verify_high && low > UINT32_MAX - 4U * count) clear_high = true;
+        const bool fence = count == words || verify_high || swd_checks_each_window();
         status = jtag ? arm_jtag_apv2_window(low, count, write, read)
-                      : apv2_swd_window(&window, low, count, write, read, burst, true);
-#else
-        status = apv2_swd_window(&window, low, count, write, read, burst, count == words);
-#endif
+                      : apv2_swd_window(&window, low, count, write, read, burst, fence);
         if (status != PROBER_STATUS_OK) break;
         words -= count;
         address += 4U * count;
@@ -1799,17 +1829,15 @@ probex_status_t arm_dap_apv2_memory(uint32_t hz, bool jtag, uint64_t base, uint6
 
     /* Do not touch TAR_HIGH or CSW after an uncertain transfer. A clean
      * unsupported mode at open may still own a verified CSW restore. */
-#ifdef PROBEX_ARM_APV2_BLOCK
     if (status == PROBER_STATUS_OK && clear_high)
         status = apv2_high(&window, 0);
-#endif
-    if (opened && status != PROBER_STATUS_OK)
+    if (opened && status != PROBER_STATUS_OK) {
+        window.failed = true;
         window.restore = false;
-    const probex_status_t restore = arm_dap_apv2_close(&window);
+    }
+    const probex_status_t restore = arm_dap_finish_apv2(&window);
     if (status == PROBER_STATUS_OK) status = restore;
-    if (!jtag)
-        arm_dap_end_swd(status == PROBER_STATUS_OK);
-    else if (status != PROBER_STATUS_OK && status != PROBER_STATUS_UNAVAILABLE)
+    if (jtag && status != PROBER_STATUS_OK && status != PROBER_STATUS_UNAVAILABLE)
         debug_transport_release();
     return status;
 }

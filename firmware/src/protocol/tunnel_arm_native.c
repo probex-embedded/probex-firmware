@@ -1095,7 +1095,7 @@ probex_status_t tunnel_arm_native_handle(const probex_session_t *session,
         budget_ms += wire_ms;
     }
     if (apv2) {
-        arm_dap_close_batch();
+        arm_dap_release_batch();
         if (!jtag && (!probex_board_swd_prepare_clock(hz) || !probex_swd_start_sequence(hz)))
             return finish(reply, PROBER_STATUS_UNAVAILABLE);
     }
@@ -1167,14 +1167,12 @@ probex_status_t tunnel_arm_native_handle(const probex_session_t *session,
             break;
         }
     }
+    /* Native validation can reject a command after successful word reads.
+     * Failed legacy exchanges already abort the batch in dap_memory(). */
     if (apv2)
-        set_cleanup(&access, arm_dap_apv2_close(&access.window));
-    if (apv2 && !jtag)
-        arm_dap_end_swd(status == PROBER_STATUS_OK && access.cleanup == PROBER_STATUS_OK && !access.window.failed);
-    else if (!jtag && status == PROBER_STATUS_OK && access.cleanup == PROBER_STATUS_OK)
+        set_cleanup(&access, arm_dap_finish_apv2(&access.window));
+    else if (!jtag)
         arm_dap_release_batch();
-    else
-        arm_dap_close_batch();
 
     uint8_t *const response = reply->body;
     memset(response, 0, ARM_NATIVE_RECEIPT_SIZE);

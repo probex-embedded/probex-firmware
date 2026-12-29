@@ -804,7 +804,7 @@ SWD 块传输的错误回执。仅当 `MEM_READ`、`MEM_WRITE` 或 `CORE_REGISTE
 
 **APv2 连续读写**　空查询的 `swd_flags` 位 15 仍表示支持 SWD 的 20 字节 `MEM_READ` 请求。要查询更多能力，向 `0x0A` 发送单字节 `0x02`。支持此扩展的固件（如 MCU-Link PA6 r7）返回 `version=2`，在偏移 2 处用小端 `block_flags:u16` 替代保留字段，其他字段不变。位 0、1 分别表示 SWD 读、写，位 2、3 分别表示 JTAG 读、写，位 4 允许追加目标地址高字。若返回 `LENGTH_MISMATCH`，主机可用空查询获取原有能力。缺少相应能力时，在发起传输前选用 `kind 9`。 通用 SWD 构建支持位 0、1。仅在实际支持时声明 JTAG 和高地址位。写入失败时可能已有部分数据生效，不得自动重发或改用另一条路径重写。
 
-`block_flags` 位 5 表示支持 SWD APv2 RTT（操作码 `0x08`，标志 `0x40`）。读写前须确认该位。探针不支持扩展查询或该位为零时提示升级固件，禁止回退到 APSEL 0。忽略未知能力位。
+`block_flags` 位 5 表示支持 SWD APv2 RTT（操作码 `0x08`，标志 `0x40`）。位 6 表示支持 JTAG APv2 RTT（标志 `0x20`）。读写前须确认对应位，JTAG 还要求已连接 JTAG-DP v1。两种标志互斥。探针不支持扩展查询或该位为零时提示升级固件，禁止回退到 APSEL 0。忽略未知能力位。
 
 | `flags` | 请求头 | 用途 |
 |---|---|---|
@@ -935,7 +935,7 @@ Armv8-M 读取 FUNCTION 会清除 MATCHED。分配时检查后继槽是否反向
 | `0x08` SEGGER RTT | `control_addr:u32, clock_hz:u32, limit:u16, ap:u8, flags:u8`（bit 7=下行、bits 3:0=通道），下行附 `limit` B | `confirmed:u16, reserved:u16(0), peer_offset:u32, next_host_offset:u32`，上行附 `confirmed` B | 上下行单帧 `1–8,168 B`；缓存已验证的控制块布局，提交偏移前复核描述符不变量与 owner 偏移；`confirmed=0` 表示空/满 |
 | `0x0F` 严格周期采样 | `clock_hz:u32, ap:u8, samples:u16 (0–65535), period_us:u32 (1–250000), samples_per_frame:u16 (0=自动)` + `1–16` × `[addr:u32, bytes:u16]` | 流式帧：`timer_hz:u32, sample_bytes:u16, first_index:u16, count:u16, reserved:u16(0), deadline_origin:u64` + `count` × `[timestamp:u64 + 数据]` | 相位容差 ≤ 5%；超期 `TIMEOUT` 可附 `issued:u16, reason:u16 (1=未触发, 2=积压, 3=超容差, 4=单时隙超期), lateness_cycles:u32`；槽耗尽以 `OVERFLOW` 终止 |
 
-SWD APv2 RTT 将 flags 位 6 置一、ap 置零，在 12 字节头后追加小端 64 位、4 KiB 对齐且小于 2⁵² 的 AP 基址。下行数据从偏移 20 开始，最大 8160 字节。仅独占 SWD 时使用，不与定时采样交错。旧探针拒绝该保留位，禁止回退到 APSEL 0。
+APv2 RTT 按传输方式将 flags 位 6（SWD）或位 5（JTAG）置一、ap 置零，在 12 字节头后追加小端 64 位、4 KiB 对齐且小于 2⁵² 的 AP 基址。下行数据从偏移 20 开始，最大 8160 字节。仅独占调试通道时使用，不与定时采样交错。旧探针拒绝该保留位，禁止回退到 APSEL 0。
 
 HSLink Pro 和 akaLink Lite 的 SWD APv2 采样请求长 27 字节。设置 `ap=0`，仅指定一个区域，在末尾追加小端 `u64` 格式的 MEM-AP 组件基址，要求 4 KiB 对齐且小于 2^52。DPv3 需已上电并关闭溢出检测。区域长度为 4、8、12 或 16 字节，须位于同一 16 字节对齐窗口内。组周期除以字数必须为整数微秒，20 MHz 下每字至少 6 µs，30 MHz 下每字至少 5 µs。四字每通道 25 kS/s 对应组周期 40 µs，每隔 10 µs 顺序读一个字。时间戳标记组内首次读取。连续采样沿用下文的停止和回绕规则，采样期间不支持并发 RTT。旧固件会拒绝此请求长度。
 

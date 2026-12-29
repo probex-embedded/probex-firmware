@@ -37,10 +37,8 @@ probex_status_t arm_jtag_batch_word(uint8_t flags, uint32_t *value, bool *target
 arm_jtag_reply_t arm_jtag_exchange(uint8_t flags, uint32_t *value);
 probex_status_t arm_jtag_memory(uint8_t ap, uint32_t address, unsigned words,
                                const uint8_t *write, uint8_t *read);
-#ifdef PROBEX_ARM_APV2_BLOCK
 /* The caller owns SELECT1, SELECT, CSW and the high TAR word. */
 probex_status_t arm_jtag_apv2_window(uint32_t address, unsigned words, const uint8_t *write, uint8_t *read);
-#endif
 probex_status_t arm_jtag_sample_begin(uint8_t ap, uint32_t address);
 bool arm_jtag_sample_bypass(void);
 #ifdef PROBEX_ARM_REGION_LIMIT

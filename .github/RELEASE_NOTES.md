@@ -12,9 +12,9 @@ On halted APv1 and APv2 cores, grouped breakpoint receipts report the installed 
 
 ### MCU-Link Base PA6 (LPC55S69)
 
-仅限 Base PA6。已安装 ProbeX PA6 UF2 启动器时使用 `ProbeX-MCU-Link-PA6.uf2`。首次安装使用 `ProbeX-MCU-Link-PA6.zip` 中的 `pa6-factory.bin`，请先阅读包内说明。两种下载均附同名 `.sha256` 文件。
+仅限 Base PA6。请先在 INFO_UF2.TXT 确认启动器为 **2.0**，再拖入 `ProbeX-MCU-Link-PA6.uf2`。**1.0 不支持直接升级**，拖放可能显示成功但不会更新。首次安装和从 1.0 迁移均须通过 J3 ROM ISP 一次性安装 `ProbeX-MCU-Link-PA6.zip` 中的 `pa6-factory.bin`，请先阅读包内说明。重连后核对版本或 CRC。两种下载均附同名 `.sha256` 文件。
 
-Base PA6 only. Verify the matching SHA-256 file before use. Use the standalone UF2 with the ProbeX PA6 loader. For initial installation, follow the guide in the ZIP before programming the factory image. Do not flash the relocated application at address zero.
+Base PA6 only. Verify the matching SHA-256 file before use. Use the standalone UF2 only with **loader 2.0** (see INFO_UF2.TXT). Loader 1.0 can report a successful copy without installing the file. For initial installation or migration from 1.0 via J3 ROM ISP, follow the guide in the ZIP before programming the factory image. Verify the installed version or CRC after reconnecting. Do not flash the relocated application at address zero.
 
 [初装和升级 / Installation and updates](@SOURCE@/firmware/ports/lpc55s69/uf2/README.md)
 

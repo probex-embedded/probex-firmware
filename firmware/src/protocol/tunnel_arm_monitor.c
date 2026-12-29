@@ -24,7 +24,10 @@
 #define ARM_DUMP_REPLY_SIZE 8U
 #define ARM_DUMP_BATCH_SPAN_US 250000U
 #define ARM_RTT_REQUEST_SIZE 12U
-#define ARM_RTT_FLAG_APV2 0x40U
+/* Old peers reject both reserved bits. Require exactly the negotiated
+ * transport so a stale request cannot advance a ring on a different DP. */
+#define ARM_RTT_SWD_APV2  0x40U
+#define ARM_RTT_JTAG_APV2 0x20U
 #define ARM_RTT_REPLY_SIZE 12U
 #define ARM_RTT_HEADER_SIZE 24U
 #define ARM_RTT_DESCRIPTOR_SIZE 24U
@@ -397,17 +400,17 @@ probex_status_t tunnel_arm_rtt_handle(const probex_session_t *session, const tun
     const uint8_t flags = p[11];
     const unsigned channel = flags & 0x0fU;
     const bool down = (flags & 0x80U) != 0U;
-    /* Bit 6 appends an LE64 component base after the legacy header.
-     * Older probes reject this reserved bit before touching the target. */
-    const bool apv2 = (flags & ARM_RTT_FLAG_APV2) != 0U;
+    const unsigned route_flag = flags & (ARM_RTT_SWD_APV2 | ARM_RTT_JTAG_APV2);
+    const bool apv2 = route_flag != 0U;
     const unsigned header_size = ARM_RTT_REQUEST_SIZE + (apv2 ? 8U : 0U);
-    if ((flags & 0x30U) || !limit || limit > ARM_DAP_MEMORY_MAX_WORDS * 4U ||
+    if ((flags & 0x10U) || !limit || limit > ARM_DAP_MEMORY_MAX_WORDS * 4U ||
         (control & 3U) || control > UINT32_MAX - (ARM_RTT_HEADER_SIZE + 2U * ARM_RTT_MAX_CHANNELS * ARM_RTT_DESCRIPTOR_SIZE - 1U))
         return reply_status(reply, opcode, PROBER_STATUS_INVALID_ARGUMENT);
     if (request->body_length != header_size + (down ? limit : 0U))
         return reply_status(reply, opcode, PROBER_STATUS_LENGTH_MISMATCH);
     const uint64_t base = apv2 ? probex_load_le64(p + ARM_RTT_REQUEST_SIZE) : 0U;
-    if (apv2 && (ap || arm_jtag_selected() || (base & 0xfffU) || (base >> 52U)))
+    const unsigned expected = arm_jtag_selected() ? ARM_RTT_JTAG_APV2 : ARM_RTT_SWD_APV2;
+    if (apv2 && (ap || route_flag != expected || (base & 0xfffU) || (base >> 52U)))
         return reply_status(reply, opcode, PROBER_STATUS_INVALID_ARGUMENT);
     if (ARM_RTT_REPLY_SIZE + (down ? 0U : limit) > tunnel_response_limit(session))
         return reply_status(reply, opcode, PROBER_STATUS_OVERFLOW);
@@ -426,6 +429,7 @@ probex_status_t tunnel_arm_rtt_handle(const probex_session_t *session, const tun
     if (status != PROBER_STATUS_OK)
         return reply_status(reply, opcode, status);
 
+    bool drained;
     arm_dap_apv2_window_t window;
     const arm_rtt_route_t path = {.hz = hz, .ap = ap, .window = apv2 ? &window : NULL};
     const arm_rtt_route_t *route = &path;
@@ -494,16 +498,20 @@ probex_status_t tunnel_arm_rtt_handle(const probex_session_t *session, const tun
     probex_store_le32(reply->body + 8U, next);
     reply->body_length = (uint16_t)(ARM_RTT_REPLY_SIZE + (down ? 0U : count));
 done:
-    /* A paced stream owns the link beyond this RTT request. */
+    /* Validation errors follow completed reads. Preserve their status but
+     * still terminate those reads. A failed byte edge, burst or safety check
+     * leaves ownership uncertain and forbids another access. */
+    drained = status == PROBER_STATUS_OK || status == PROBER_STATUS_INVALID_STATE ||
+              status == PROBER_STATUS_UNAVAILABLE;
     if (apv2) {
-        if (status == PROBER_STATUS_IO_FAULT || status == PROBER_STATUS_CANCELLED)
+        if (!drained) {
+            window.failed = true;
             window.restore = false;
-        const probex_status_t restore = arm_dap_apv2_close(&window);
-        if (status == PROBER_STATUS_OK)
-            status = restore;
-        arm_dap_end_swd(status == PROBER_STATUS_OK && !window.failed);
+        }
+        const probex_status_t restore = arm_dap_finish_apv2(&window);
+        if (restore != PROBER_STATUS_OK) status = restore;
     } else if (!paced) {
-        if (status == PROBER_STATUS_OK)
+        if (drained)
             arm_dap_release_batch();
         else
             arm_dap_close_batch();

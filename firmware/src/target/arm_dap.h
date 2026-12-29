@@ -66,6 +66,8 @@ probex_status_t arm_dap_apv2_read(uint32_t hz, uint64_t base, uint32_t address, 
 probex_status_t arm_dap_apv2_word(arm_dap_apv2_window_t *window, uint32_t address,
                                   uint32_t *value, bool write);
 probex_status_t arm_dap_apv2_close(arm_dap_apv2_window_t *window);
+/** Restore a standalone APv2 window and terminate its SWD link if owned. */
+probex_status_t arm_dap_finish_apv2(arm_dap_apv2_window_t *window);
 
 /** Configure a fixed DRW or banked BD0..BD3 window for timed SWD reads. */
 probex_status_t arm_dap_sample_apv2_begin(arm_dap_apv2_window_t *window, uint32_t hz,

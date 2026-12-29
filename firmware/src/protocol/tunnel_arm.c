@@ -134,11 +134,11 @@ static probex_status_t handle_get_dfp_caps(const probex_session_t *session, cons
         ? ARM_DFP_CAP_SWJ_OUT | ARM_DFP_CAP_JTAG | ARM_DFP_CAP_JTAG_IDLE | ARM_DFP_CAP_JTAG_CHAIN |
             ARM_DFP_CAP_SWJ_PINS | logical |
             (board->arm_core_banked_reads ? ARM_DFP_CAP_JTAG_CORE_WAIT : 0U) : 0U;
-    /* v2 bits 0/1 SWD read/write, 2/3 JTAG read/write, 4 TAR high, 5 SWD APv2 RTT. */
-    uint16_t block = swd ? 0x23U : 0U;
-#ifdef PROBEX_ARM_APV2_BLOCK
-    block |= (jtag ? 12U : 0U) | ((swd || jtag) ? 16U : 0U);
-#endif
+    /* GET_DFP_CAPS v2 only. Bits 0/1 and 2/3 are MEM read/write on
+     * SWD and JTAG. Bit 4 is TAR_HIGH. Bits 5/6 are RTT on SWD/JTAG.
+     * An attached JTAG-DP must also speak protocol v1 before APv2 access. */
+    const uint16_t block = (swd ? 0x23U : 0U) | (jtag ? 0x4cU : 0U) |
+                           ((swd || jtag) ? 0x10U : 0U);
     probex_store_le16(reply->body + 2U, extended ? block : 0U);
     probex_store_le16(reply->body + 4U, swd);
     probex_store_le16(reply->body + 6U, jtag);
@@ -659,6 +659,8 @@ static probex_status_t handle_execute_dap_batch(const probex_session_t *session,
     _Static_assert(sizeof(arm_dap_diag_t) == ARM_DFP_BATCH_RESULT_SIZE, "DFP failure slot");
     arm_dap_diag_t diag;
     bool drained = true;
+    /* A budget limit can stop the loop before the next op is issued. */
+    bool budget_exhausted = false;
     unsigned completed = 0U;
     uint8_t ack = 0U;
 #ifdef PROBEX_ARM_MEM_PIPELINE
@@ -696,6 +698,7 @@ static probex_status_t handle_execute_dap_batch(const probex_session_t *session,
         if (cache && op->kind != ARM_DFP_OP_APV2) cache->asize = 0;
         const uint64_t elapsed = probex_pal_cycles_now() - started;
         if (elapsed >= cycle_limit || (uint64_t)op->clocks * cycle_hz > (cycle_limit - elapsed) * hz) {
+            budget_exhausted = true;
             status = PROBER_STATUS_TIMEOUT;
             break;
         }
@@ -753,6 +756,8 @@ static probex_status_t handle_execute_dap_batch(const probex_session_t *session,
             }
         }
         const probex_status_t cleanup = arm_dap_mem_run_end(&run);
+        if (cleanup != PROBER_STATUS_OK)
+            budget_exhausted = false;
         if (status == PROBER_STATUS_OK)
             status = cleanup;
     }
@@ -762,10 +767,13 @@ static probex_status_t handle_execute_dap_batch(const probex_session_t *session,
          * whether we owe idle clocks. SWJ_OUT and SWD_IN are exact bit
          * sequences. TARGETSEL includes the identity reads and SELECT,
          * so the tail belongs after SELECT, never in the no-ACK slot. */
-        const uint8_t last = ops[count - 1U].kind;
+        const uint8_t last = budget_exhausted ? (completed ? ops[completed - 1U].kind : 0U)
+                                              : ops[count - 1U].kind;
         const bool packet = dfp_logical_dap(last) || last == ARM_DFP_OP_DAP ||
                             last == ARM_DFP_OP_TARGET_SELECT;
-        if (status == PROBER_STATUS_OK && packet && !drained)
+        const bool rejected_mode = status == PROBER_STATUS_UNAVAILABLE && completed < count &&
+                                   dfp_logical_dap(ops[completed].kind);
+        if (rejected_mode || (packet && (budget_exhausted || (status == PROBER_STATUS_OK && !drained))))
             arm_dap_release_packet();
         else
             arm_dap_end_swd(status == PROBER_STATUS_OK && drained);
@@ -1059,10 +1067,6 @@ static probex_status_t handle_arm_dap_memory(const probex_session_t *session, co
         return reply_status(reply, opcode, PROBER_STATUS_INVALID_ARGUMENT);
     if (body[11] && (ap || (!high && body[11] != ARM_MEM_FLAG_APV2)))
         return reply_status(reply, opcode, PROBER_STATUS_INVALID_ARGUMENT);
-#ifndef PROBEX_ARM_APV2_BLOCK
-    if (apv2 && (high || arm_jtag_selected()))
-        return reply_status(reply, opcode, PROBER_STATUS_INVALID_ARGUMENT);
-#endif
     const unsigned header = ARM_DAP_MEMORY_BODY_SIZE + (apv2 ? 8U : 0U) + (high ? 4U : 0U);
     if (length != header + (read ? 0U : words * 4U))
         return reply_status(reply, opcode, PROBER_STATUS_LENGTH_MISMATCH);
@@ -1285,7 +1289,7 @@ static probex_status_t handle_arm_core_register_batch(const probex_session_t *se
         if (clocks > hz / 2U)
             return reply_status(reply, opcode, PROBER_STATUS_UNAVAILABLE);
         route = ARM_CORE_APV2_TAG | base;
-        arm_dap_close_batch();
+        arm_dap_release_batch();
         if (!jtag && (!probex_board_swd_prepare_clock(hz) || !probex_swd_start_sequence(hz)))
             return reply_status(reply, opcode, PROBER_STATUS_UNAVAILABLE);
     }
@@ -1391,12 +1395,10 @@ static probex_status_t handle_arm_core_register_batch(const probex_session_t *se
 
 close_batch:
     if (extended) {
-        const probex_status_t restore = arm_dap_apv2_close(&window);
+        const probex_status_t restore = arm_dap_finish_apv2(&window);
         if (restore != PROBER_STATUS_OK)
             status = restore;
-        if (!jtag)
-            arm_dap_end_swd(status == PROBER_STATUS_OK && !window.failed);
-    } else if (!jtag && status == PROBER_STATUS_OK) {
+    } else if (!jtag && status != PROBER_STATUS_IO_FAULT) {
         arm_dap_release_batch();
     } else {
         arm_dap_close_batch();

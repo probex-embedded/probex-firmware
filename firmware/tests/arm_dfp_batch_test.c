@@ -125,6 +125,17 @@ bool probex_board_debug_gpio_available(void) { return true; }
 uint32_t probex_pal_cycles_hz(void) { return 100000000U; }
 void probex_pal_delay_us(uint32_t us) { s_pin_waits += us; }
 void arm_jtag_forget(void) {}
+bool arm_jtag_dap_in_idle(void) { return s_jtag_state == JTAG_TAP_RUN_TEST_IDLE; }
+probex_status_t arm_jtag_apv2_window(uint32_t address, unsigned words,
+                                     const uint8_t *write, uint8_t *read)
+{
+    (void)address;
+    (void)words;
+    (void)write;
+    (void)read;
+    assert(false); /* Only the PA6 ELF fixture drives the JTAG block engine. */
+    return PROBER_STATUS_UNAVAILABLE;
+}
 bool arm_jtag_active(void) { return s_jtag_attached; }
 bool arm_jtag_uses_protocol_v1(void) { return s_jtag_v1; }
 jtag_tap_state_t arm_jtag_raw_state(void) { return s_jtag_state; }
@@ -1608,7 +1619,6 @@ static void check_register_window(bool fused)
 
 #ifdef PROBEX_ENABLE_ARM_NATIVE_DEBUG
 bool tunnel_riscv_debug_any_stream_active(void) { return false; }
-bool arm_jtag_dap_in_idle(void) { return s_jtag_state == JTAG_TAP_RUN_TEST_IDLE; }
 probex_status_t arm_jtag_core_begin(uint8_t ap, uint32_t address)
 {
     (void)ap;
@@ -1976,6 +1986,17 @@ static void check_rtt_stop_clocks(const probex_session_t *session)
         assert(s_extra_clocks == 8U - s_packet_idle);
         assert(s_idle_tails == (s_packet_idle < 8U ? 1U : 0U));
         assert(s_parks == 0U);
+
+        /* The header read completed, but only channel zero exists. A
+         * channel validation error must still pay the same idle tail. */
+        reset_wire();
+        s_rtt_fixture = true;
+        s_packet_idle = packet_idle[i];
+        body[11] = 1U;
+        set_mem_steps(steps, 4U);
+        assert(tunnel_arm_rtt_handle(session, &request, &s_reply) == PROBER_STATUS_INVALID_STATE);
+        assert(s_mem_step == 4U && s_stops == 1U && s_extra_clocks == 8U - s_packet_idle);
+        body[11] = 0U;
     }
     s_can_park = false;
     reset_wire();
@@ -2003,7 +2024,7 @@ int main(void)
     const uint8_t v2 = 2U;
     const tunnel_frame_t extended = {.opcode = ARM_OP_GET_DFP_CAPS, .body = &v2, .body_length = 1U};
     assert(handle_get_dfp_caps(&session, &extended, &s_reply) == PROBER_STATUS_OK);
-    assert(s_reply.body_length == 12U && s_reply.body[0] == 2U && probex_load_le16(s_reply.body + 2U) == 0x23U);
+    assert(s_reply.body_length == 12U && s_reply.body[0] == 2U && probex_load_le16(s_reply.body + 2U) == 0x7fU);
     const tunnel_frame_t caps_request = {.opcode = ARM_OP_GET_DFP_CAPS};
     assert(handle_get_dfp_caps(&session, &caps_request, &s_reply) == PROBER_STATUS_OK);
     assert(s_reply.body_length == 12U && s_reply.body[0] == 1U && s_reply.body[1] == 16U);
