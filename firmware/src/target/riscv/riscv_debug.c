@@ -3967,7 +3967,7 @@ probex_status_t riscv_debug_sample_regions_sba(const riscv_debug_sample_region_t
                 dtm_dmi_additional_idle_cycles() <= 20U &&
                 (region_count != 1U || regions[0].address <= UINT32_MAX - sample_bytes);
 #endif
-    if (fixed && eligible && access_size == 4U && *sample_count >= 2U &&
+    if (fixed && eligible && dtm_fixed_dmi_scanner_eligible() && access_size == 4U && *sample_count >= 2U &&
         *sample_count <= PROBEX_JTAG_FIXED_WORD_MAX_SAMPLES) {
         return capture_sba_words(regions, region_count, sample_bytes / 4U, records, record_bytes, *sample_count,
                                  (uint32_t)period_cycles, generation);

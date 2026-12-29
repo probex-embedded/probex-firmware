@@ -75,7 +75,15 @@ static probex_status_t handle_get_interface_info(const tunnel_frame_t *request, 
     probex_status_t status;
 
     if (request->body_length != 0U) {
-        return trv_reply_status(reply, RISCV_DEBUG_OP_GET_INTERFACE_INFO, PROBER_STATUS_LENGTH_MISMATCH);
+        /* Optional JTAG selection for ambiguous IR captures or multiple DTMs. */
+        if (request->body_length < 2U || request->body_length != 2U + request->body[1])
+            return trv_reply_status(reply, RISCV_DEBUG_OP_GET_INTERFACE_INFO, PROBER_STATUS_LENGTH_MISMATCH);
+        if (tunnel_riscv_debug_stream_active())
+            return trv_reply_status(reply, RISCV_DEBUG_OP_GET_INTERFACE_INFO, PROBER_STATUS_BUSY);
+        status = riscv_dtm_set_jtag_chain(request->body[0], request->body + 2U, request->body[1]);
+        if (status != PROBER_STATUS_OK)
+            return trv_reply_status(reply, RISCV_DEBUG_OP_GET_INTERFACE_INFO, status);
+        riscv_debug_invalidate();
     }
     status = riscv_dtm_get_info(&info);
     if (status != PROBER_STATUS_OK) {
@@ -136,6 +144,55 @@ static probex_status_t handle_get_interface_info(const tunnel_frame_t *request, 
     return PROBER_STATUS_OK;
 }
 
+/* Available before GET_INTERFACE_INFO succeeds. Keep identical IDCODEs
+ * separate and report reset BYPASS TAPs in their physical positions. */
+PROBER_DEBUG_RAMFUNC
+static probex_status_t handle_get_jtag_chain(const tunnel_frame_t *request, tunnel_reply_t *reply,
+                                            uint32_t generation, uint16_t limit)
+{
+    enum { HEADER = 16U, ENTRY = 6U };
+    _Static_assert(HEADER + ENTRY * RISCV_JTAG_MAX_CHAIN_TAPS <= PROBER_MIN_HOST_PAYLOAD,
+                   "JTAG chain must fit the minimum host window");
+    const uint8_t op = RISCV_DEBUG_OP_GET_JTAG_CHAIN;
+    const uint8_t count = request->body_length ? request->body[0] : 0U;
+    if (request->body_length && request->body_length != 1U + count)
+        return trv_reply_status(reply, op, PROBER_STATUS_LENGTH_MISMATCH);
+    if (request->body_length && !count)
+        return trv_reply_status(reply, op, PROBER_STATUS_INVALID_ARGUMENT);
+    if (tunnel_riscv_debug_stream_active())
+        return trv_reply_status(reply, op, PROBER_STATUS_BUSY);
+
+    riscv_jtag_chain_t chain;
+    probex_status_t status = riscv_dtm_query_jtag_chain(&chain, count ? request->body + 1U : NULL, count);
+    if (status != PROBER_STATUS_INVALID_ARGUMENT && status != PROBER_STATUS_UNAVAILABLE)
+        riscv_debug_invalidate();
+    if (status != PROBER_STATUS_OK)
+        return trv_reply_status(reply, op, status);
+    const unsigned size = HEADER + ENTRY * chain.tap_count;
+    if (size > limit)
+        return trv_reply_status(reply, op, PROBER_STATUS_OVERFLOW);
+
+    uint8_t *body = reply->body;
+    body[0] = chain.tap_count;
+    body[1] = chain.ir_bits;
+    body[2] = !chain.taps.ir[0] ? 0U : (count ? 2U : 1U);
+    body[3] = 0U;
+    probex_store_le32(body + 4U, generation);
+    probex_store_le64(body + 8U, chain.capture);
+    for (unsigned i = 0; i < chain.tap_count; ++i) {
+        uint8_t *entry = body + HEADER + i * ENTRY;
+        const bool dtm = (chain.dtm_mask & (1U << i)) != 0U;
+        probex_store_le32(entry, chain.taps.id[i]);
+        entry[4] = chain.taps.ir[i];
+        entry[5] = dtm ? 1U : (!entry[4] && chain.taps.id[i] ? 2U : 0U);
+        body[3] += dtm;
+    }
+    reply->opcode = op;
+    reply->status = PROBER_STATUS_OK;
+    reply->body_length = size;
+    return PROBER_STATUS_OK;
+}
+
 PROBER_DEBUG_RAMFUNC
 static probex_status_t handle_dmi_reset(const tunnel_frame_t *request, tunnel_reply_t *reply)
 {
@@ -166,9 +223,11 @@ static probex_status_t handle_dtm_hard_reset(const tunnel_frame_t *request, tunn
     if (request->body_length != 0U) {
         return trv_reply_status(reply, RISCV_DEBUG_OP_DTM_HARD_RESET, PROBER_STATUS_LENGTH_MISMATCH);
     }
-    riscv_dtm_hard_reset();
+    status = riscv_dtm_hard_reset();
     riscv_debug_invalidate();
-    status = riscv_dtm_get_info(&info);
+    if (status == PROBER_STATUS_OK) {
+        status = riscv_dtm_get_info(&info);
+    }
     if (status != PROBER_STATUS_OK) {
         return trv_reply_status(reply, RISCV_DEBUG_OP_DTM_HARD_RESET, status);
     }
@@ -189,6 +248,8 @@ static probex_status_t handle_verify_target_presence(const tunnel_frame_t *reque
         return trv_reply_status(reply, RISCV_DEBUG_OP_VERIFY_TARGET_PRESENCE, PROBER_STATUS_LENGTH_MISMATCH);
     }
     status = riscv_dtm_verify_target_presence(&scanned_idcode);
+    if (status != PROBER_STATUS_OK)
+        riscv_debug_invalidate();
     /* Always carry the raw scanned value so the host can tell a dead line
      * (zero or all-ones) from a different, live target (valid idcode). */
     reply->opcode = RISCV_DEBUG_OP_VERIFY_TARGET_PRESENCE;
@@ -1187,6 +1248,8 @@ probex_status_t tunnel_riscv_debug_handle(probex_session_t *session, const tunne
     switch (opcode) {
     case RISCV_DEBUG_OP_GET_INTERFACE_INFO:
         return handle_get_interface_info(request, reply, transport);
+    case RISCV_DEBUG_OP_GET_JTAG_CHAIN:
+        return handle_get_jtag_chain(request, reply, transport.generation, response_limit);
     case RISCV_DEBUG_OP_DMI_RESET:
         return handle_dmi_reset(request, reply);
     case RISCV_DEBUG_OP_DTM_HARD_RESET:

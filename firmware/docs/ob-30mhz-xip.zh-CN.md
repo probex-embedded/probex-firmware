@@ -6,6 +6,8 @@
 
 `bash scripts/check_portability.sh` 包含 OB 汇编调度检查，核对生成文件、分支预测保护、46 个时钟和 41 次 TDO 读取。此检查无需 Rust 或后端。
 
+配置 CherryUSB 后，该脚本还会运行 [HPM5100EVK 单 TAP 模型](../tests/ob_jtag_chain_test.c)。模型以 `IDCODE=0x1000563D`、`DTMCS=0x7071` 响应，通过固件命令处理函数、TAP 状态机和 GPIO 移位代码检查 1、25、30 MHz 档位的枚举、自动连接、指定 TAP、在位复核及 41 位 DMI 快速路径。与 GD32VF103 共用 ID 时，单 TAP 不应报告双 TAP 能力位 58。此项不测量物理时序。
+
 另有一组独立的 XIP 验收测试。准备与固件仓库同级的 `probex-backend` 本地仓库，或用环境变量 `PROBEX_BACKEND_DIR` 指定路径。脚本从固定提交 `17f3f408618e075914caeb246ae6bd86f52cb7e8` 导出临时源码，使用 Rust 1.87.0 和本地已缓存的 Cargo.lock 依赖，结束后删除临时目录。不会改写后端工作区。编译所需的后端 flashloader 资源不会传给目标。
 
 ```sh

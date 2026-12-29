@@ -29,7 +29,7 @@
   - [5.3 Arm JTAG](#53-arm-jtag)
   - [5.4 WCH RVSWD](#54-wch-rvswd)
   - [5.5 WCH SDI](#55-wch-sdi)
-- [6. RISC-V Debug Tunnel (`0x01` v1.31)](#6-risc-v-debug-tunnel-0x01-v131)
+- [6. RISC-V Debug Tunnel (`0x01` v1.32)](#6-risc-v-debug-tunnel-0x01-v132)
   - [6.1 Command Reference](#61-command-reference)
   - [6.2 Interface Discovery (`0x01`) & 128-bit Capability Mask](#62-interface-discovery-0x01--128-bit-capability-mask)
   - [6.3 DM (`0x05`), Hart Status, Triggers (`0x18–0x1B`), Reset (`0x2C`) & `FENCE.I` (`0x30`)](#63-dm-0x05-hart-status-triggers-0x180x1b-reset-0x2c--fencei-0x30)
@@ -72,7 +72,7 @@ Actual available tunnels depend on firmware build features and board profile. Ho
 | `tunnel_id` | Tunnel Name | Version | Spec Location / Purpose |
 |---:|---|---:|---|
 | `0x00` | Control | `2.0` | [Section 4](#4-control-tunnel-0x00-v20): session handshake, discovery, transport config, electrical & diagnostics |
-| `0x01` | RISC-V Debug | `1.31` | [Section 6](#6-risc-v-debug-tunnel-0x01-v131): DTM/DMI, DM, register/CSR batches, memory/streams, triggers, RTT, sampling |
+| `0x01` | RISC-V Debug | `1.32` | [Section 6](#6-risc-v-debug-tunnel-0x01-v132): DTM/DMI, DM, register/CSR batches, memory/streams, triggers, RTT, sampling |
 | `0x02` | Raw JTAG | `1.4` | [Section 8.1](#81-raw-jtag-0x02--raw-cjtag-0x05): IEEE 1149.1 4-wire JTAG packed & sequence scans |
 | `0x03` | Arm CoreSight | `1.1` | [Section 7](#7-arm-coresight-tunnel-0x03-v11): SWD/JTAG DP/AP, MEM-AP, core register batch, DFP batching, native debug, capture |
 | `0x04` | WCH Direct | `1.0` | [Section 8.2](#82-wch-direct-tunnel-0x04-v10): WCH SDI interface registers (`CPBR` / `CFGR` / `SHDWCFGR`) |
@@ -388,9 +388,9 @@ Configure `kind=01` (JTAG) or `kind=02` (cJTAG) via `Control 0x21`, then issue `
 | Operation | OUT Frame (Full) | IN Frame (Full) |
 |---|---|---|
 | Configure JTAG, 30 MHz | `00 00 02 00 08 00 21 00 01 00 00 00 80 C3 C9 01` | `00 01 02 00 0C 00 21 00 01 00 00 00 01 00 00 00 80 C3 C9 01` |
-| Get JTAG DTM Info | `01 00 03 00 00 00 01 00` | `01 01 03 00 29 00 01 00 01 1F 01 01 00 00 00 FF 9F 0F F8 3D 56 00 10 71 70 00 00 01 07 07 00 00 20 FF 9F 00 00 00 00 00 00 00 00 00 00 00 00 00 00` |
+| Get JTAG DTM Info | `01 00 03 00 00 00 01 00` | `01 01 03 00 29 00 01 00 01 20 01 01 00 00 00 FF 9F 0F F8 3D 56 00 10 71 70 00 00 01 07 07 00 00 20 FF 9F 00 00 00 00 00 00 00 00 00 00 00 00 00 00` |
 | Configure cJTAG, 30 MHz | `00 00 04 00 08 00 21 00 02 00 00 00 80 C3 C9 01` | `00 01 04 00 0C 00 21 00 02 00 00 00 01 00 00 00 80 C3 C9 01` |
-| Get cJTAG DTM Info | `01 00 05 00 00 00 01 00` | `01 01 05 00 29 00 01 00 01 1F 02 01 00 00 00 FF 9F 0F F8 3D 56 00 10 71 70 00 00 01 07 07 00 00 20 FF 9F 00 00 00 00 00 00 00 00 00 00 00 00 00 00` |
+| Get cJTAG DTM Info | `01 00 05 00 00 00 01 00` | `01 01 05 00 29 00 01 00 01 20 02 01 00 00 00 FF 9F 0F F8 3D 56 00 10 71 70 00 00 01 07 07 00 00 20 FF 9F 00 00 00 00 00 00 00 00 00 00 00 00 00 00` |
 | Query & Init DM | `01 00 06 00 00 00 05 00` | `01 01 06 00 1C 00 05 00 02 01 00 00 00 00 82 03 00 00 02 00 00 08 07 04 00 20 0B 00 00 00 02 08 20 07 00 00` |
 | Read 1 × 32-bit Word | `01 00 07 00 0B 00 12 00 04 01 00 10 00 20 00 00 00 00 00` | `01 01 07 00 04 00 12 00 78 56 34 12` |
 | Write 1 × 32-bit Word | `01 00 08 00 10 00 13 00 04 01 00 10 00 20 00 00 00 00 00 00 EF CD AB 89` | `01 01 08 00 00 00 13 00` |
@@ -461,7 +461,7 @@ Configure `kind=01` (JTAG) or `kind=02` (cJTAG) via `Control 0x21`, then issue `
 
 ---
 
-## 6. RISC-V Debug Tunnel (`0x01` v1.31)
+## 6. RISC-V Debug Tunnel (`0x01` v1.32)
 
 JTAG and cJTAG use the standard DTM path; WCH SDI and RVSWD automatically enable WCH batching acceleration once target support is verified. Outer header `status` and `ERROR` report execution failure. For Exact SBA and `FENCE.I`, outer status takes the primary error (or cleanup status if primary succeeded). Register/CSR batch commands report the first failing item in the outer header while retaining every per-item result in the body.
 
@@ -469,7 +469,7 @@ JTAG and cJTAG use the standard DTM path; WCH SDI and RVSWD automatically enable
 
 | Opcode | Command | Request Body | Success Response Body / Notes |
 |---:|---|---|---|
-| `0x01` | `GET_INTERFACE_INFO` | Empty | 41 B: tunnel version, DTM info, 128-bit capability mask (Section 6.2) |
+| `0x01` | `GET_INTERFACE_INFO` | Empty or optional JTAG selection (Section 6.2) | 41 B with tunnel version, DTM info and 128-bit capability mask |
 | `0x02` | `DMI_RESET` | Empty | `dtmcs:u32` (clears sticky DMI error) |
 | `0x03` / `0x04` | `DMI_READ` / `DMI_WRITE` | `addr:u32[, data:u32]` (WCH range `0x00–0x7F`) | Read returns `data:u32`, write empty; wire error may include 1 B raw DMI response |
 | `0x05` | `GET_DM_INFO` | Empty | 28 B: initializes and returns Debug Module capabilities (Section 6.3) |
@@ -489,7 +489,7 @@ JTAG and cJTAG use the standard DTM path; WCH SDI and RVSWD automatically enable
 | `0x25` / `0x26` | `WRITE` / `READ_MEMORY_BATCH` | `flags:u8, count:u16` + `[width:u8, addr:u64(, data)]` | Scatter-gather memory batch (Section 6.4) |
 | `0x27` / `0x28` | `READ` / `WRITE_MEMORY_SBA` | Same as `0x12 / 0x13` (Exact supported) | Explicit SBA path |
 | `0x29` / `0x2A` | `MEMORY_RING_READ` / `WRITE_SBA` | Generic SBA ring buffer access (capability bit 31) | `confirmed:u16, peer_offset:u32, next_offset:u32[, data]` |
-| `0x2B` | `VERIFY_TARGET_PRESENCE` | Empty | `scanned_idcode:u32` (always returned, even on failure, to distinguish dead wire from swapped target) |
+| `0x2B` | `VERIFY_TARGET_PRESENCE` | Empty | `scanned_idcode:u32` (selected DTM IDCODE, first 32 reset bits if selection failed, or zero if no scan completed) |
 | `0x2C` | `RESET_TRANSACTION` | Atomic reset transaction (NDM / TAP / Hart / SoC write / GPCR) | Non-blocking polled state machine with exclusive target access (unsupported on WCH) |
 | `0x2D` | `PERIODIC_REGION_DUMP` | 15 B header + `1–16` × 16 B region entries | Streaming 20 B header + `count` × `[timestamp:u64 + data]` (Section 6.7) |
 | `0x2E` / `0x2F` | `READ` / `WRITE_MEMORY_ABSTRACT` | Same as `0x12 / 0x13` (Exact rejected) | Explicit Abstract Access Memory path |
@@ -502,6 +502,7 @@ JTAG and cJTAG use the standard DTM path; WCH SDI and RVSWD automatically enable
 | `0x3D` | `DM_WALK` | `DM_READV` + `budget:u16, nr:u8, np:u8` + `nr × 8 B` + `np × 20 B` | Root values and bounded indirect read trace, Section 6.2 |
 | `0x3E` | `WAIT_STOP_SNAPSHOT` | `limit:u8` + `STOP_SNAPSHOT` | `hart:u32, dmstatus:u32, flags:u8, polls:u8, capture_status:u8` + snapshot on successful capture |
 | `0x3F` / `0x40` | `RVSWD_BATCH` / `SDI_BATCH` | `dmi_addr:u8 (0–127), op:u8 (0=read, 1=write), count:u16[, data:u32[count]]` | `completed:u16[, data:u32[completed]]` (WCH PIO builds including Pico 1 and Pico 2; repeats fixed-register DMI R/W on matching WCH transport, preserving `completed` on partial error; write invalidates cached DM state) |
+| `0x41` | `GET_JTAG_CHAIN` | Empty or `tap_count:u8, ir_lengths:u8[tap_count]` | 16 B header and one 6 B record per TAP (Section 6.2) |
 
 ### 6.2 Interface Discovery (`0x01`) & 128-bit Capability Mask
 
@@ -509,7 +510,7 @@ JTAG and cJTAG use the standard DTM path; WCH SDI and RVSWD automatically enable
 
 | Body Offset | Size | Field | Description |
 |---:|---:|---|---|
-| `0` | 2 | `major:u8, minor:u8` | Tunnel version (`1.31`) |
+| `0` | 2 | `major:u8, minor:u8` | Tunnel version (`1.32`) |
 | `2` | 1 | `transport_type` | Active transport `kind` (`1/2/5/6`) |
 | `3` | 4 | `generation:u32` | Transport configuration generation |
 | `7` | 4 | `caps_word0:u32` | Capability mask `bits 0–31` |
@@ -518,6 +519,43 @@ JTAG and cJTAG use the standard DTM path; WCH SDI and RVSWD automatically enable
 | `19` | 6 | `version, abits, idle, dmistat, extra_idle, retry_limit` | 6 × `u8` DTM parameters and adaptive idle stats |
 | `25` | 12 | `caps_word1..3:u32[3]` | Capability mask `bits 32–127` |
 | `37` | 4 | `busy_response_count:u32` | Cumulative DMI `BUSY` counter |
+
+#### Enumerating four-wire JTAG TAPs (`0x41 GET_JTAG_CHAIN`)
+
+Check for RISC-V tunnel version 1.32 or later with Control `0x02 ENUM_TUNNELS`. After configuring JTAG, enumerate before the first `GET_INTERFACE_INFO` or after `RESOURCE_CONFLICT`. An empty request detects IR boundaries automatically. An optional `tap_count:u8, ir_lengths:u8[tap_count]` supplies a layout for this query only, in TDO-to-TDI order. The count, total length and Capture-IR starts must match the measurements.
+
+| Body offset | Fields | Meaning |
+|---:|---|---|
+| 0 | `tap_count:u8, total_ir_bits:u8` | Measured TAP count and total IR width. |
+| 2 | `layout:u8, dtm_count:u8` | Layout 0 means ambiguous, 1 automatic and 2 supplied. Only verified DTMs count. |
+| 4 | `generation:u32` | Current transport generation. Enumerate again if it changes. |
+| 8 | `capture_ir:u64` | Capture-IR starting at bit zero. Bits above the measured width are zero. |
+| 16 + 6 × i | `idcode:u32, ir_bits:u8, state:u8` | TAP i, starting at TDO. Zero ID means reset BYPASS. Zero IR width means unknown. State 0 means excluded, 1 verified DTM and 2 unverified. |
+
+Multiple DTMs and ambiguous boundaries are successful enumeration results. Offer only state 1 for selection, keeping duplicate IDs separate by index. Layout 0 reports reset IDs and raw capture bits without probing candidate instructions. A count of zero in this case means no DTM has been verified. A captured `01` can also occur inside an IR. Confirm widths from the device manual, BSDL or board configuration.
+
+For example, if the two IRs total 13 bits and possible starts are 0, 2 and 5, confirm the widths first. For documented widths 5 and 8, send `02 05 08` to `0x41`. If TAP 1 is verified, send `01 02 05 08` to `0x01` in the same session. Enumeration resets the TAPs and invalidates DTM and DM caches while retaining any prior selection. Active streams return `BUSY`. For known private instruction conflicts skip enumeration and select the target and layout directly.
+
+The [USB helper](../scripts/riscv_jtag_chain.py) requires PyUSB and libusb. Use an idle probe. Each command starts a new session and releases the interface on exit. The second example assumes a documented 5,8 layout.
+
+```bash
+python3 firmware/scripts/riscv_jtag_chain.py
+python3 firmware/scripts/riscv_jtag_chain.py --ir 5,8 --tap 1
+```
+
+#### Four-wire JTAG chain selection
+
+An empty request uses the current selection. A new transport generation starts in automatic mode. The DTM can be anywhere in a chain of up to 16 TAPs with up to 64 IR bits in total. Its IR must be at least 5 bits. Other IRs must be at least 2 bits each. Companion TAPs may reset to IDCODE or BYPASS. Firmware zero-extends the standard DTM opcodes and shifts all ones into the other IRs, as specified by the [RISC-V debug specification](https://docs.riscv.org/reference/debug/v1.0/dtm.html).
+
+Firmware measures the total IR length and the BYPASS delay, then checks Capture-IR boundaries. It probes eligible TAPs using IDCODE, DTMCS (version 1, 7–32 address bits) and the DMI register length with a NOP. It repeats the checks with a second shift marker. Inconsistent results, a changed DMI width during presence verification, or a DTMCS address width that disagrees with the measured DMI length invalidate discovery and return `IO_FAULT`. Ambiguous boundaries or multiple valid DTMs return `RESOURCE_CONFLICT` (`0x07`). If another TAP uses private opcodes at `0x01`, `0x10` or `0x11`, specify the layout on the first request to skip probing that TAP.
+
+| Request body | Behavior |
+|---|---|
+| Empty | Query without changing the selection. |
+| `active_tap:u8, tap_count:u8, ir_lengths:u8[tap_count]` | Number TAPs from zero at TDO towards TDI. For example, `01 02 05 08` selects the second TAP with an 8-bit IR after a 5-bit TAP. |
+| `FF 00` | Restore automatic discovery. |
+
+A valid selection stays in effect through DTM resets and failed discovery until replaced or the transport generation changes. Stop active streams before changing it. Capability bit 58 still identifies only the GD32VF103 pair. cJTAG retains its single-TAP path.
 
 #### Key Capability Bits (Global Bits `0–63`)
 

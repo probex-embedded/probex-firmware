@@ -29,7 +29,7 @@
   - [5.3 Arm JTAG](#53-arm-jtag)
   - [5.4 WCH RVSWD](#54-wch-rvswd)
   - [5.5 WCH SDI](#55-wch-sdi)
-- [6. RISC-V Debug 通道（`0x01` v1.31）](#6-risc-v-debug-通道0x01-v131)
+- [6. RISC-V Debug 通道（`0x01` v1.32）](#6-risc-v-debug-通道0x01-v132)
   - [6.1 命令总表](#61-命令总表)
   - [6.2 接口发现（`0x01`）与 128 位能力掩码](#62-接口发现0x01与-128-位能力掩码)
   - [6.3 DM（`0x05`）、Hart 状态、触发器（`0x18–0x1B`）、复位事务（`0x2C`）与 `FENCE.I`（`0x30`）](#63-dm0x05hart-状态触发器0x180x1b复位事务0x2c与-fencei0x30)
@@ -72,7 +72,7 @@
 | `tunnel_id` | 通道名称 | 当前版本 | 规格位置 / 用途 |
 |---:|---|---:|---|
 | `0x00` | Control | `2.0` | [第 4 章](#4-control-通道0x00-v20)：会话握手、能力枚举、调试传输配置、电气与诊断 |
-| `0x01` | RISC-V Debug | `1.31` | [第 6 章](#6-risc-v-debug-通道0x01-v131)：DTM/DMI、DM、寄存器/CSR 批量、多路径/流式内存、触发器、RTT、周期采样 |
+| `0x01` | RISC-V Debug | `1.32` | [第 6 章](#6-risc-v-debug-通道0x01-v132)：DTM/DMI、DM、寄存器/CSR 批量、多路径/流式内存、触发器、RTT、周期采样 |
 | `0x02` | Raw JTAG | `1.4` | [8.1 节](#81-raw-jtag0x02与-raw-cjtag0x05)：IEEE 1149.1 四线 JTAG 打包扫描与序列扫描 |
 | `0x03` | Arm CoreSight | `1.1` | [第 7 章](#7-arm-coresight-通道0x03-v11)：SWD/JTAG DP/AP、MEM-AP、核心寄存器批量、DFP 批处理、原生调试、观测 |
 | `0x04` | WCH Direct | `1.0` | [8.2 节](#82-wch-direct-通道0x04-v10)：WCH SDI 专用接口寄存器（`CPBR` / `CFGR` / `SHDWCFGR`）读写 |
@@ -384,9 +384,9 @@ stateDiagram-v2
 | 操作 | OUT 完整请求帧 | IN 完整响应帧 |
 |---|---|---|
 | 配置 JTAG，30 MHz | `00 00 02 00 08 00 21 00 01 00 00 00 80 C3 C9 01` | `00 01 02 00 0C 00 21 00 01 00 00 00 01 00 00 00 80 C3 C9 01` |
-| 读取 JTAG DTM 信息 | `01 00 03 00 00 00 01 00` | `01 01 03 00 29 00 01 00 01 1F 01 01 00 00 00 FF 9F 0F F8 3D 56 00 10 71 70 00 00 01 07 07 00 00 20 FF 9F 00 00 00 00 00 00 00 00 00 00 00 00 00 00` |
+| 读取 JTAG DTM 信息 | `01 00 03 00 00 00 01 00` | `01 01 03 00 29 00 01 00 01 20 01 01 00 00 00 FF 9F 0F F8 3D 56 00 10 71 70 00 00 01 07 07 00 00 20 FF 9F 00 00 00 00 00 00 00 00 00 00 00 00 00 00` |
 | 配置 cJTAG，30 MHz | `00 00 04 00 08 00 21 00 02 00 00 00 80 C3 C9 01` | `00 01 04 00 0C 00 21 00 02 00 00 00 01 00 00 00 80 C3 C9 01` |
-| 读取 cJTAG DTM 信息 | `01 00 05 00 00 00 01 00` | `01 01 05 00 29 00 01 00 01 1F 02 01 00 00 00 FF 9F 0F F8 3D 56 00 10 71 70 00 00 01 07 07 00 00 20 FF 9F 00 00 00 00 00 00 00 00 00 00 00 00 00 00` |
+| 读取 cJTAG DTM 信息 | `01 00 05 00 00 00 01 00` | `01 01 05 00 29 00 01 00 01 20 02 01 00 00 00 FF 9F 0F F8 3D 56 00 10 71 70 00 00 01 07 07 00 00 20 FF 9F 00 00 00 00 00 00 00 00 00 00 00 00 00 00` |
 | 查询并初始化 DM | `01 00 06 00 00 00 05 00` | `01 01 06 00 1C 00 05 00 02 01 00 00 00 00 82 03 00 00 02 00 00 08 07 04 00 20 0B 00 00 00 02 08 20 07 00 00` |
 | 读取 1 个 32 位字 | `01 00 07 00 0B 00 12 00 04 01 00 10 00 20 00 00 00 00 00` | `01 01 07 00 04 00 12 00 78 56 34 12` |
 | 写入 1 个 32 位字 | `01 00 08 00 10 00 13 00 04 01 00 10 00 20 00 00 00 00 00 00 EF CD AB 89` | `01 01 08 00 00 00 13 00` |
@@ -457,7 +457,7 @@ stateDiagram-v2
 
 ---
 
-## 6. RISC-V Debug 通道（`0x01` v1.31）
+## 6. RISC-V Debug 通道（`0x01` v1.32）
 
 JTAG / cJTAG 经标准 DTM 路径执行；WCH SDI / RVSWD 在确认目标能力后自动启用 WCH 专用批处理加速。外层帧头 `status` 与 `ERROR` 反映执行结果；Exact SBA 与 `FENCE.I` 外层状态取首个执行错误（若主执行成功则取清理状态）；批量命令在帧头报告请求顺序中的首个失败，Body 保留全部逐项结果。
 
@@ -465,7 +465,7 @@ JTAG / cJTAG 经标准 DTM 路径执行；WCH SDI / RVSWD 在确认目标能力�
 
 | Opcode | 命令名 | 请求 Body | 成功响应 Body / 说明 |
 |---:|---|---|---|
-| `0x01` | `GET_INTERFACE_INFO` | 空 | 41 B，含通道版本、DTM 信息与 128 位能力掩码（见 6.2 节） |
+| `0x01` | `GET_INTERFACE_INFO` | 空或指定 JTAG 链配置（见 6.2 节） | 41 B，含通道版本、DTM 信息与 128 位能力掩码 |
 | `0x02` | `DMI_RESET` | 空 | `dtmcs:u32`（清除粘滞 DMI 错误） |
 | `0x03` / `0x04` | `DMI_READ` / `DMI_WRITE` | `addr:u32[, data:u32]`（WCH 范围 `0x00–0x7F`） | 读返回 `data:u32`，写返回空；线端失败时可附 1 B DMI 响应码 |
 | `0x05` | `GET_DM_INFO` | 空 | 28 B，初始化并返回 Debug Module 能力（见 6.3 节） |
@@ -485,7 +485,7 @@ JTAG / cJTAG 经标准 DTM 路径执行；WCH SDI / RVSWD 在确认目标能力�
 | `0x25` / `0x26` | `WRITE` / `READ_MEMORY_BATCH` | `flags:u8, count:u16` + 逐项 `[width:u8, addr:u64(, data)]` | 离散地址批量读写（见 6.4 节） |
 | `0x27` / `0x28` | `READ` / `WRITE_MEMORY_SBA` | 同 `0x12 / 0x13`（支持 Exact） | 显式使用 SBA 路径 |
 | `0x29` / `0x2A` | `MEMORY_RING_READ` / `WRITE_SBA` | 通用 SBA 环形缓冲读写（由能力位 31 公布） | 返回 `confirmed:u16, peer_offset:u32, next_offset:u32[, data]` |
-| `0x2B` | `VERIFY_TARGET_PRESENCE` | 空 | `scanned_idcode:u32`（无论成功失败均附原始扫描值，便于区分断线与换芯） |
+| `0x2B` | `VERIFY_TARGET_PRESENCE` | 空 | `scanned_idcode:u32`（选中 DTM 的 IDCODE。未能定位时返回复位后扫描的前 32 位，扫描失败则为 0） |
 | `0x2C` | `RESET_TRANSACTION` | 原子复位事务（支持 NDM / TAP / Hart / SoC 写寄存器 / GPCR 五种机制） | 非阻塞轮询推进，期间独占目标访问（WCH 传输不支持） |
 | `0x2D` | `PERIODIC_REGION_DUMP` | 15 B 头 + `1–16` 个 16 B 区域项 | 流式回传，每帧 20 B 头 + `count` 条 `[timestamp:u64 + 数据]`（见 6.7 节） |
 | `0x2E` / `0x2F` | `READ` / `WRITE_MEMORY_ABSTRACT` | 同 `0x12 / 0x13`（不支持 Exact） | 显式使用 Abstract Access Memory 路径 |
@@ -498,6 +498,7 @@ JTAG / cJTAG 经标准 DTM 路径执行；WCH SDI / RVSWD 在确认目标能力�
 | `0x3D` | `DM_WALK` | `DM_READV` + `budget:u16, nr:u8, np:u8` + `nr × 8 B` + `np × 20 B` | 根数据与有界间接读取记录，见 6.2 节 |
 | `0x3E` | `WAIT_STOP_SNAPSHOT` | `limit:u8` + `STOP_SNAPSHOT` | `hart:u32, dmstatus:u32, flags:u8, polls:u8, capture_status:u8` + 成功停机时的快照 |
 | `0x3F` / `0x40` | `RVSWD_BATCH` / `SDI_BATCH` | `dmi_addr:u8 (0–127), op:u8 (0=读, 1=写), count:u16[, data:u32[count]]` | `completed:u16[, data:u32[completed]]`（Pico 1、Pico 2 等 WCH PIO 构建支持；在对应 WCH 传输上重复读写固定 DMI 寄存器，部分失败时保留 `completed`，写操作会失效缓存的 DM 状态） |
+| `0x41` | `GET_JTAG_CHAIN` | 空或 `tap_count:u8, ir_lengths:u8[tap_count]` | 16 B 头和每个 TAP 的 6 B 记录（见 6.2 节） |
 
 ### 6.2 接口发现（`0x01`）与 128 位能力掩码
 
@@ -505,7 +506,7 @@ JTAG / cJTAG 经标准 DTM 路径执行；WCH SDI / RVSWD 在确认目标能力�
 
 | Body 偏移 | 大小 | 字段 | 说明 |
 |---:|---:|---|---|
-| `0` | 2 | `major:u8, minor:u8` | RISC-V 隧道版本（当前 `1.31`） |
+| `0` | 2 | `major:u8, minor:u8` | RISC-V 隧道版本（当前 `1.32`） |
 | `2` | 1 | `transport_type` | 当前活动传输编号（`1/2/5/6`） |
 | `3` | 4 | `generation:u32` | 传输配置代际 |
 | `7` | 4 | `caps_word0:u32` | 128 位能力掩码 `bits 0–31` |
@@ -514,6 +515,43 @@ JTAG / cJTAG 经标准 DTM 路径执行；WCH SDI / RVSWD 在确认目标能力�
 | `19` | 6 | `version, abits, idle, dmistat, extra_idle, retry_limit` | 6 × `u8`，DTM 参数与自适应空闲统计 |
 | `25` | 12 | `caps_word1..3:u32[3]` | 128 位能力掩码 `bits 32–127` |
 | `37` | 4 | `busy_response_count:u32` | 累计 DMI `BUSY` 响应计数 |
+
+#### 枚举四线 JTAG 链（`0x41 GET_JTAG_CHAIN`）
+
+通过 Control `0x02 ENUM_TUNNELS` 确认 RISC-V 通道版本至少为 1.32。配置四线 JTAG 后，可在首次 `GET_INTERFACE_INFO` 前或收到 `RESOURCE_CONFLICT` 后直接枚举。空请求自动识别边界。带 `tap_count:u8, ir_lengths:u8[tap_count]` 的请求只用指定布局做本次验证，按 TDO 到 TDI 排列。布局的 TAP 数、IR 总长和各起点必须与实测值相符。
+
+| Body 偏移 | 字段 | 说明 |
+|---:|---|---|
+| 0 | `tap_count:u8, total_ir_bits:u8` | 实测 TAP 数与总 IR 位数。 |
+| 2 | `layout:u8, dtm_count:u8` | 布局 0 表示边界有歧义，1 表示自动识别，2 表示采用请求中的长度。计数仅含已验证的 DTM。 |
+| 4 | `generation:u32` | 当前传输配置代际。代际变化后应重新枚举。 |
+| 8 | `capture_ir:u64` | 低位起为实测 Capture-IR，超出总 IR 长度的高位为零。 |
+| 16 + 6 × i | `idcode:u32, ir_bits:u8, state:u8` | TAP i，0 最靠近 TDO。ID 为 0 表示复位时处于 BYPASS，IR 长度为 0 表示未知。状态 0 表示排除，1 表示已验证 DTM，2 表示尚未验证。 |
+
+即使有多个 DTM 或 IR 边界有歧义，枚举成功也返回 `OK`。仅允许选择状态 1 的条目，重复 ID 按索引区分。布局 0 时，固件保留全部 TAP 和原始捕获值，跳过候选指令探测。此时 DTM 计数为 0 只表示尚未验证。Capture-IR 中的 `01` 也可能来自某个 TAP 内部，需参考芯片手册、BSDL 或板级配置确认长度。
+
+例如，两个 TAP 总计 13 位 IR，起点可能是 0、2、5。若手册确认长度为 5、8，先向 `0x41` 发送 `02 05 08`，再在同一会话向 `0x01` 发送 `01 02 05 08` 选择已验证的 TAP 1。重新配置传输后需要重新选择。枚举会复位 TAP 并使 DTM 和 DM 缓存失效，保留既有选择。流式传输期间返回 `BUSY`。已知有私有指令冲突时，可跳过枚举，直接指定目标 TAP 与完整布局。
+
+用 [USB 枚举脚本](../scripts/riscv_jtag_chain.py) 在空闲探针上检查，需 PyUSB 和 libusb。第一条命令列出 TAP，第二条仅示范已知 IR 布局的选择。每次运行都会开始新会话，退出时释放接口。
+
+```bash
+python3 firmware/scripts/riscv_jtag_chain.py
+python3 firmware/scripts/riscv_jtag_chain.py --ir 5,8 --tap 1
+```
+
+#### 四线 JTAG 链选择
+
+传输配置代际更新后默认自动探测。DTM 可位于链中任意位置，整链最多支持 16 个 TAP、64 位 IR。DTM 的 IR 至少 5 位，其他 TAP 的 IR 各至少 2 位，复位时可选择 IDCODE 或 BYPASS。固件按照 [RISC-V 调试规范](https://docs.riscv.org/reference/debug/v1.0/dtm.html) 对 DTM 指令高位补零，其他 TAP 的 IR 全部填一。
+
+固件先测量总 IR 长度和 BYPASS 延迟，再根据 Capture-IR 判断边界。对候选 TAP 依次核对 IDCODE、DTMCS（版本 1，地址宽度 7–32 位）以及执行 NOP 时的 DMI 寄存器长度。固件用两种不同的移位标记复核结果。两轮判定不一致、在位复核时 DMI 长度变化，或 DTMCS 地址位数与测量值不符，都会清除探测状态并返回 `IO_FAULT`。IR 边界有歧义或存在多个有效 DTM 时，返回 `RESOURCE_CONFLICT`（`0x07`）。如果其他 TAP 在 `0x01`、`0x10` 或 `0x11` 上有私有指令，建议首次请求就指定布局，以跳过对这些 TAP 的指令探测。
+
+| 请求 Body | 作用 |
+|---|---|
+| 空 | 按当前选择查询，保持原有配置。 |
+| `active_tap:u8, tap_count:u8, ir_lengths:u8[tap_count]` | TAP 从 TDO 向 TDI 依次编号，从 0 开始。例如 `01 02 05 08` 表示两个 TAP 的 IR 分别为 5 位和 8 位，选中第二个 TAP。 |
+| `FF 00` | 恢复自动探测。 |
+
+格式合法的配置在 DTM 复位或探测失败后仍然保留，直至重新指定或传输配置代际变化。切换前请先停止活动的数据流。能力位 58 仍仅标识 GD32VF103 双 TAP 组合。cJTAG 沿用单 TAP 流程。参见 [JTAG IDCODE 仿真样本与来源](riscv-jtag-idcodes.zh-CN.md)。
 
 #### 常用能力位速查（全局位号 `0–63`）
 

@@ -396,6 +396,14 @@ if [[ -d "${CHERRYUSB_DIR}" ]]; then
         tests/ob_native_caps_test.c -o "${WORK}/ob_native_caps_test"
     "${WORK}/ob_native_caps_test"
     gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
+        -DPROBEX_ENABLE_ARM=0 -DPROBEX_ENABLE_WCH=0 -DPROBEX_ENABLE_CJTAG=0 -DPROBEX_JTAG_GUARD_25MHZ=5U \
+        -DPROBEX_USB_PORT_CONFIG_HEADER=\"probex_usb_port_config.h\" \
+        "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" -I "${WORK}" "${USB_INCS[@]}" \
+        tests/ob_jtag_chain_test.c src/target/debug_transport.c src/jtag/jtag_gpio.c src/jtag/jtag_tap.c \
+        src/target/riscv/riscv_dtm.c src/target/riscv/riscv_dtm_batch.c src/core/probex_memory.c \
+        -o "${WORK}/ob_jtag_chain_test"
+    "${WORK}/ob_jtag_chain_test"
+    gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
         -DPROBEX_ENABLE_ARM=1 -DPROBEX_ENABLE_ARM_NATIVE_DEBUG=1 -DPROBEX_ENABLE_RV32_NATIVE_DEBUG=1 -DPROBEX_USE_SCAN_OVERLAY=0 \
         -DPROBEX_USB_PORT_CONFIG_HEADER=\"probex_usb_port_config.h\" \
         "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" -I "${WORK}" "${USB_INCS[@]}" \
@@ -555,6 +563,7 @@ gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-
     "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" tests/riscv_dtm_chain_test.c \
     src/target/riscv/riscv_dtm.c src/core/probex_memory.c -o "${WORK}/riscv_dtm_chain_test"
 "${WORK}/riscv_dtm_chain_test"
+python3 -B tests/riscv_jtag_chain_test.py
 gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
     "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" -DPROBEX_CJTAG_FRAME_SCAN=1 \
     tests/riscv_cjtag_progbuf_test.c -o "${WORK}/riscv_cjtag_progbuf_test"

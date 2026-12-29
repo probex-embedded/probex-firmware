@@ -83,6 +83,7 @@
 /* Pico 2 WCH fixed-register batches. See ports/rp2350/README.md. */
 #define RISCV_DEBUG_OP_RVSWD_BATCH 0x3FU
 #define RISCV_DEBUG_OP_SDI_BATCH   0x40U
+#define RISCV_DEBUG_OP_GET_JTAG_CHAIN 0x41U
 #define RISCV_DEBUG_OP_WAIT_STOP_SNAPSHOT 0x3EU /* Capability bit 63. */
 #define RISCV_DEBUG_OP_DM_WALK 0x3DU /* Capability bit 62. */
 #define RISCV_DEBUG_OP_STOP_SNAPSHOT 0x3CU /* Capability bit 61. */
