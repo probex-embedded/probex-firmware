@@ -566,10 +566,13 @@ class Probe:
             self.put(BUF, 0x80000000)
             assert self.call("probex_swd_exchange", request, BUF, BUF+4, 0)
             assert self.cpu.mem_read(BUF+4, 1)[0] == ack
-            assert len(self.trace) == (54 if request & 16 else 46)
+            assert len(self.trace) == (54 if request & 16 else 110)
             assert self.word(BUF) == 0x80000000
             if ack == 7:
-                assert not any(d for _, d in self.trace[8:])
+                # ADIv5/6 B4.2.5. Release through parity and turnaround,
+                # then drive a 56-clock line reset and eight low idle clocks.
+                assert not any(d for _, d in self.trace[8:46])
+                assert self.trace[46:] == [(2, True)] * 56 + [(0, True)] * 8
             elif request == 0x1d:
                 assert [v >> 1 for v, _ in self.trace[13:]] == bits(0x80000000, 32) + [1] + [0]*8
         assert self.call("probex_board_debug_pins_acquire", hz)
@@ -868,6 +871,8 @@ class Probe:
                 expected[4*47:4*47] = [0]*7
                 self.samples[4*47:4*47] = [0]*7
                 self.cpu.mem_write(data, b"!" * 16)
+                if not sticky:
+                    expected += [0] * 8
                 status = self.call("arm_dap_memory", self.burst_hz, 0, addr, 4, 0, data, 0)
                 self.check_swd(expected)
                 assert status == (8 if sticky else 0)
@@ -894,6 +899,7 @@ class Probe:
                     expected = self.swd_script(packets)
                     if not write and split != 4:  # final scalar CTRL/STAT after a split read
                         expected += [0]*7
+                    expected += [0] * 8
                     status = self.call("arm_dap_memory", hz, 0, start, 4, data if write else 0, 0 if write else data, 0)
                     self.check_swd(expected)
                     assert status == 0 and self.cpu.mem_read(data, 16) == raw
@@ -1544,7 +1550,7 @@ class Probe:
             self.transfer(4, frames)
             self.call("cpu0_poll")
             self.call("cpu1_poll")
-            self.check_swd(expected)
+            self.check_swd(expected + [0] * 8)
             for reply in replies:
                 assert self.transfer(3) == reply
                 self.poll()

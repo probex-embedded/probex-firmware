@@ -147,7 +147,10 @@ class Wire:
                 assert v == expected, (i, v, expected)
             # A high-speed burst stops at every conditional DR boundary.
         else:
-            p.check_swd(self.expected)
+            # PA6 advertises no common idle credit across its packet paths.
+            # Successful managed batches add one stop tail. Faults abort.
+            tail = [0] * 8 if self.expected and status == 0 else []
+            p.check_swd(self.expected + tail)
         return reply
 
 
