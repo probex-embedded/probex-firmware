@@ -344,7 +344,7 @@ def recovery_reports(p):
 def check_apv2(p):
     caps = p.control(10, tunnel=3)
     assert caps[:4] == bytes([1, 16, 0, 0])
-    assert p.control(10, b"\x02", 3) == bytes([2, 16, 31, 0])+caps[4:]
+    assert p.control(10, b"\x02", 3) == bytes([2, 16, 0x3f, 0])+caps[4:]
     assert int.from_bytes(caps[4:6], "little") & 0x420 == 0x420
     recovery_reports(p)
     reject_invalid(p)

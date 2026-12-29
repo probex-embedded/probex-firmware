@@ -134,8 +134,8 @@ static probex_status_t handle_get_dfp_caps(const probex_session_t *session, cons
         ? ARM_DFP_CAP_SWJ_OUT | ARM_DFP_CAP_JTAG | ARM_DFP_CAP_JTAG_IDLE | ARM_DFP_CAP_JTAG_CHAIN |
             ARM_DFP_CAP_SWJ_PINS | logical |
             (board->arm_core_banked_reads ? ARM_DFP_CAP_JTAG_CORE_WAIT : 0U) : 0U;
-    /* v2 bits 0/1 SWD read/write, 2/3 JTAG read/write, 4 TAR high. */
-    uint16_t block = swd ? 3U : 0U;
+    /* v2 bits 0/1 SWD read/write, 2/3 JTAG read/write, 4 TAR high, 5 SWD APv2 RTT. */
+    uint16_t block = swd ? 0x23U : 0U;
 #ifdef PROBEX_ARM_APV2_BLOCK
     block |= (jtag ? 12U : 0U) | ((swd || jtag) ? 16U : 0U);
 #endif

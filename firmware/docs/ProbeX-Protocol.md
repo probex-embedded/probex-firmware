@@ -808,6 +808,8 @@ An empty request returns `version:u8(1), max_ops:u8(16), reserved:u16(0), swd_fl
 
 **APv2 block transfers**. Bit 15 of the empty query’s `swd_flags` still permits a 20-byte SWD `MEM_READ` request. To discover additional support, send one byte `0x02` to `0x0A`. Supporting builds such as MCU-Link PA6 r7 return `version=2` and little-endian `block_flags:u16` at offset 2 in place of the reserved field. Other fields retain their meanings. Bits 0 and 1 advertise SWD reads and writes, bits 2 and 3 advertise JTAG reads and writes, and bit 4 permits the extra target address word. On `LENGTH_MISMATCH`, use the empty query. For unsupported operations select `kind 9` before starting the transfer. Portable SWD builds support bits 0 and 1. Check JTAG and wide address bits independently. A failed write can have committed a prefix. Never replay it or retry over another path.
 
+Bit 5 of `block_flags` explicitly enables SWD APv2 RTT (opcode `0x08`, flag `0x40`). Require this bit before reading or writing. A missing extension or clear bit requires a probe upgrade. Never substitute APSEL 0. Ignore unknown capability bits.
+
 | `flags` | Header | Use |
 |---|---|---|
 | `0` | 12 B | APv1 using the existing `ap` index |

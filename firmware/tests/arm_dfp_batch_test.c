@@ -2003,7 +2003,7 @@ int main(void)
     const uint8_t v2 = 2U;
     const tunnel_frame_t extended = {.opcode = ARM_OP_GET_DFP_CAPS, .body = &v2, .body_length = 1U};
     assert(handle_get_dfp_caps(&session, &extended, &s_reply) == PROBER_STATUS_OK);
-    assert(s_reply.body_length == 12U && s_reply.body[0] == 2U && probex_load_le16(s_reply.body + 2U) == 3U);
+    assert(s_reply.body_length == 12U && s_reply.body[0] == 2U && probex_load_le16(s_reply.body + 2U) == 0x23U);
     const tunnel_frame_t caps_request = {.opcode = ARM_OP_GET_DFP_CAPS};
     assert(handle_get_dfp_caps(&session, &caps_request, &s_reply) == PROBER_STATUS_OK);
     assert(s_reply.body_length == 12U && s_reply.body[0] == 1U && s_reply.body[1] == 16U);
