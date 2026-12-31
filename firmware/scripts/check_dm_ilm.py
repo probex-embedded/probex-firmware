@@ -58,7 +58,7 @@ def verify(tool, elf):
                 sections[fields[1]] = tuple(int(x, 16) for x in fields[2:6])
         length, address, source, offset = sections[".dap_ilm"]
         scan_end = max(vma + n for section, (n, vma, _, _) in sections.items()
-                       if section.startswith(".scan_") and n)
+                       if section.startswith((".scan_", ".wire_")) and n)
         if not length or address < scan_end or address + length > 0x20000 - 1024:
             raise ValueError("DAP tail overlaps scan images or the Pro reserve")
         for name in ("batch_word", "batch_check_status", "dap_word_checked",

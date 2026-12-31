@@ -153,7 +153,11 @@ extern uint64_t probex_board_cjtag_d25_dmi_30mhz(uint32_t, uint32_t, uint32_t, c
 
 #endif
 
-PROBEX_SCAN_SHARED_RAMFUNC
+/* These private loops run only after cJTAG acquisition.
+ * Public acquisition and release must remain callable with any image loaded. */
+#define CJTAG_LOOP PROBEX_WIRE_FUNC(cjtag, PROBEX_SCAN_SHARED_RAMFUNC)
+
+CJTAG_LOOP
 static uint32_t cjtag_fast_shift(uint32_t tdi, uint32_t bits, uint32_t tms)
 {
 #ifndef PROBER_BOARD_CJTAG_TMSC_DRIVE
@@ -279,7 +283,7 @@ static uint8_t s_entry_variant;
 
 /* Probe bit slot: the level is set while TCKC is low, then TCKC completes the
  * period. */
-PROBEX_SCAN_SHARED_RAMFUNC
+CJTAG_LOOP
 static void cjtag_drive_slot(bool level)
 {
     cjtag_tck_low();
@@ -302,7 +306,7 @@ static void cjtag_drive_slot(bool level)
 }
 
 /* Target bit slot: release TMSC, let the target drive, and sample it. */
-PROBEX_SCAN_SHARED_RAMFUNC
+CJTAG_LOOP
 static bool cjtag_sample_slot(void)
 {
     bool tdo = false;
@@ -326,7 +330,7 @@ static bool cjtag_sample_slot(void)
     return tdo;
 }
 
-PROBEX_SCAN_SHARED_RAMFUNC
+CJTAG_LOOP
 static bool cjtag_clock(bool tms, bool tdi, bool *tdo)
 {
     if (!s_cjtag.acquired || !s_cjtag.oscan1) {
@@ -405,7 +409,7 @@ bool cjtag_gpio_execute(const uint8_t *cycles, uint8_t *tdo, size_t bit_count)
     return true;
 }
 
-PROBEX_SCAN_SHARED_RAMFUNC
+PROBEX_WIRE_FUNC(cjtag, PROBEX_SCAN_SHARED_RAMFUNC)
 static bool cjtag_shift(const uint8_t *tdi, uint8_t *tdo, size_t bit_count, bool exit_on_last)
 {
     size_t i;
@@ -782,13 +786,13 @@ void cjtag_gpio_get_supported_frequency_bitmap(uint32_t words[4])
     }
 }
 
-PROBEX_SCAN_SHARED_RAMFUNC
+CJTAG_LOOP
 static bool cjtag_backend_clock(bool tms, bool tdi, bool *tdo)
 {
     return cjtag_clock(tms, tdi, tdo);
 }
 
-PROBEX_SCAN_SHARED_RAMFUNC
+CJTAG_LOOP
 static bool cjtag_backend_reset(void)
 {
     uint32_t i;
@@ -807,7 +811,7 @@ static bool cjtag_backend_reset(void)
 
 /* Fixed-width scans reuse the calibrated byte waveform without per-clock
  * TAP traversal. Packed results avoid byte buffers in the DMI hot path. */
-PROBEX_SCAN_SHARED_RAMFUNC
+CJTAG_LOOP
 static uint32_t cjtag_scan_shift(uint32_t input, uint32_t count, uint32_t tms)
 {
     if (s_fast_scan) {
@@ -825,7 +829,7 @@ static uint32_t cjtag_scan_shift(uint32_t input, uint32_t count, uint32_t tms)
     return result;
 }
 
-PROBEX_SCAN_SHARED_RAMFUNC
+CJTAG_LOOP
 static uint64_t cjtag_scan_packed(uint32_t low, uint32_t high, uint32_t idle)
 {
     uint64_t result;
@@ -867,7 +871,7 @@ static uint64_t cjtag_scan_packed(uint32_t low, uint32_t high, uint32_t idle)
     return result;
 }
 
-PROBEX_SCAN_SHARED_RAMFUNC
+CJTAG_LOOP
 static bool cjtag_scan_dr_41(const uint8_t tdi[6], uint8_t tdo[6], uint32_t idle)
 {
     uint64_t result;
@@ -891,7 +895,7 @@ static bool cjtag_scan_dr_41(const uint8_t tdi[6], uint8_t tdo[6], uint32_t idle
     return true;
 }
 
-PROBEX_SCAN_SHARED_RAMFUNC
+CJTAG_LOOP
 static bool cjtag_scan_dr_41_data(const uint8_t tdi[6], uint8_t tdo[5], uint32_t idle)
 {
     uint8_t full[6];
@@ -903,7 +907,7 @@ static bool cjtag_scan_dr_41_data(const uint8_t tdi[6], uint8_t tdo[5], uint32_t
     return true;
 }
 
-PROBEX_SCAN_SHARED_RAMFUNC
+CJTAG_LOOP
 static bool cjtag_scan_dr_41_status(const uint8_t tdi[6], uint8_t *tdo, uint32_t idle)
 {
     uint8_t full[6];
@@ -914,21 +918,21 @@ static bool cjtag_scan_dr_41_status(const uint8_t tdi[6], uint8_t *tdo, uint32_t
     return true;
 }
 
-PROBEX_SCAN_SHARED_RAMFUNC
+CJTAG_LOOP
 static uint64_t cjtag_dmi_data_packed(uint32_t low, uint32_t high, uint32_t idle)
 {
     uint64_t result = cjtag_scan_packed(low, high, idle);
     return (result & (UINT64_C(1) << 63U)) ? jtag_dmi_pack_data(result) : 0U;
 }
 
-PROBEX_SCAN_SHARED_RAMFUNC
+CJTAG_LOOP
 static uint32_t cjtag_dmi_status_packed(uint32_t low, uint32_t high, uint32_t idle)
 {
     uint64_t result = cjtag_scan_packed(low, high, idle);
     return (result & (UINT64_C(1) << 63U)) ? (((uint32_t)result & 3U) | 4U) : 0U;
 }
 
-PROBEX_SCAN_SHARED_RAMFUNC
+CJTAG_LOOP
 static uint32_t cjtag_dmi_status_word(const uint8_t *data, uint32_t high, uint32_t idle)
 {
     uint32_t value;
@@ -1080,7 +1084,7 @@ void cjtag_gpio_bind_continuous_scanner(jtag_dmi_stream_backend_t *backend, bool
     }
 }
 
-static PROBEX_SCAN_SHARED_RAMFUNC uint64_t cjtag_sba_burst(
+static CJTAG_LOOP uint64_t cjtag_sba_burst(
     const uint8_t *write_data, uint8_t *read_data, size_t count, uint32_t high, uint32_t idle,
     const debug_transport_dmi_stream_t *stream,
     const _Atomic uint32_t *abort_generation, uint32_t epoch)
@@ -1165,13 +1169,13 @@ const jtag_tap_backend_t *cjtag_gpio_tap_backend(void)
     return &s_cjtag_tap_backend;
 }
 
-PROBEX_SCAN_SHARED_RAMFUNC
+CJTAG_LOOP
 static bool cjtag_dmi_scan_data(const uint8_t tdi[6], uint8_t tdo[6], uint32_t additional_idle_cycles)
 {
     return jtag_tap_scan_dr_41_idle(tdi, tdo, additional_idle_cycles);
 }
 
-PROBEX_SCAN_SHARED_RAMFUNC
+CJTAG_LOOP
 static bool cjtag_dmi_scan_status(const uint8_t tdi[6], uint8_t *response, uint32_t additional_idle_cycles)
 {
     return jtag_tap_scan_dr_41_idle_status(tdi, response, additional_idle_cycles);

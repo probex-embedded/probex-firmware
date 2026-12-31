@@ -3,16 +3,16 @@
         *(.text.hslink_debug_active .text.akalink_io_debug_active .text.hslink_swdio_drive)
         *(.text.service_slow_wire .text.hslink_timed_dmi .text.hslink_dmi_burst)
         *(.text.hslink_jtag_bind_dmi .text.jtag_dmi_* .text.hslink_cjtag_*)
-        *(.text.hslink_swd_batch_* .text.probex_swd_exchange .text.probex_swd_mem_ap_burst)
-        *(.text.swd_exchange* .text.swd_fixed_* .text.swd_word_* .text.swd_wire_sequence .text.probex_swd_sequence)
-        *(.text.cjtag_dmi_* .text.cjtag_continuous_* .text.cjtag_scan_* .text.cjtag_sba_burst)
-        *(.text.cjtag_gpio_bind_* .text.cjtag_gpio_execute .text.cjtag_shift .text.cjtag_clock)
-        *(.text.cjtag_drive_slot .text.cjtag_sample_slot .text.cjtag_backend_clock)
+        *(.text.hslink_swd_batch_*)
+        *(.text.swd_wire_sequence .text.probex_swd_sequence)
+        *(.text.cjtag_continuous_*)
+        *(.text.cjtag_gpio_bind_* .text.cjtag_gpio_execute)
         *(.text.wch_rvswd_exchange .text.wch_sdi_exchange .text.wch_rvswd_data1_triple)
         *(.text.probex_wch_rvswd_can_batch .text.probex_wch_sdi_data0_batch .text.probex_wch_sdi_frame)
         /* VTref sensing stays active while GPTMR owns the SWD port.
          * Keep the complete normal poll path out of XIP refill stalls. */
         *(.text.probex_board_poll .text.akalink_io_poll .text.akalink_sample_vref* .text.adc16_get_oneshot_result)
+        @PROBEX_LITE_SAMPLE_ALIGNMENT@
         /* Common primitives reached from timer, USB and DM fast paths. */
         *(.text.memcpy .text.memset .text.memcmp .text.probex_load_le* .text.probex_store_le*)
         *(.text.probex_pal_cycles_* .text.probex_watchdog_progress .text.probex_pal_watchdog_kick)
@@ -31,7 +31,7 @@
         *(.text.probex_hpm_usb_set_deferred .text.probex_hpm_cdc_dma_set_polled)
         *(.text.probex_hpm_usb_resume_cdc_out .text.schedule_endpoint_retry)
         *(.text.probex_wch_rvswd_run .text.cdc_uart_bridge_is_open .text.scan)
-        *scan.c.obj(.text.usb_memcpy.* .text.jtag_periodic_* .rodata.*)
+        *scan.c.obj(.text.usb_memcpy.* .rodata.*)
         *cjtag.c.obj(.rodata.*)
         *(.rodata.s_next_state .rodata.s_board_info .rodata.s_paced_stream_ops)
         *(.text.probex_paced_timer_tick .text.paced_stream_runway .text.finish_capture)
@@ -52,7 +52,6 @@
           .text.rd_enable_autoexec .text.rd_allow_direct_data0_batch)
         /* Keep the compressed tail jump to the region emitter within range. */
         *(.text.tunnel_riscv_debug_prefetch_samples)
-        @PROBEX_LITE_COPY_BOUNDARY@
         *(.text.rd_rtt_read_and_check .text.emit_periodic_memory_region_dump_chunk)
         *(.text.tunnel_riscv_debug_any_stream_active .text.trv_discard_sample_prefetch)
         *(.text.tunnel_reset_owned .text.is_recovery_takeover .text.jtag_paced_capture)
@@ -64,11 +63,10 @@
         *(.text.usb_device_get_suspend_status .text.probex_hpm_sdk_usb_irq .text.cjtag_gpio_is_available)
         *(.text.probex_board_debug_gpio_available .text.arm_jtag_forget .text.probex_pin_require)
         *(.text.store_sequence_frequencies .text.paced_finish_stream .text.probex_hpm_cdc_service_stop)
-        *(.text.rd_try_wch_sdi_aligned_memory .text.rd_try_wch_pair_memory)
-        *(.text.rd_abstract_memory_transfer .text.riscv_debug_memory_exact_sba)
+        *(.text.riscv_debug_memory_exact_sba)
         *(.text.usb_device_*status* .text.usb_device_interrupts .text.usb_device_qhd_get)
         *(.text.arm_dap_read_batch_matches .text.tunnel_frame_peek_header .text.reset_transaction_owned)
-        *(.text.abstract_memory_try_stream .text.wch_sdi_can_* .text.wch_rvswd_data1_available)
+        *(.text.wch_sdi_can_* .text.wch_rvswd_data1_available)
         *(.text.wch_pair_window .text.wch_program_buffer_edge .text.wch_set_data1_autoexec*)
         *(.text.probex_wch_sdi_bypass_* .text.arm_jtag_sample_flush .text.drain_read_with_status)
         *(.text.read_completion .text.word_checked .text.hslink_swd_finish_memory)

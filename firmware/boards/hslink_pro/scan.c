@@ -191,7 +191,7 @@ static inline ATTR_ALWAYS_INLINE void set_swdio(uint32_t high)
 #if defined(PROBEX_AKALINK_LITE) && defined(__OPTIMIZE_SIZE__)
 __attribute__((noinline)) /* Keep the callback visible to the ILM placement check. */
 #endif
-static PROBER_DEBUG_RAMFUNC uint32_t swd_scheduled(unsigned count, uint32_t tx, bool drive, uint32_t half)
+static PROBEX_WIRE_FUNC(arm_swd, PROBER_DEBUG_RAMFUNC) uint32_t swd_scheduled(unsigned count, uint32_t tx, bool drive, uint32_t half)
 {
     uint32_t result = 0U;
     uint32_t edge = read_csr(CSR_MCYCLE);
@@ -211,7 +211,7 @@ static PROBER_DEBUG_RAMFUNC uint32_t swd_scheduled(unsigned count, uint32_t tx, 
     return result;
 }
 
-static PROBER_DEBUG_RAMFUNC uint32_t swd_read_bits(const scan_clock_t *clock, unsigned count, uint32_t half)
+static PROBEX_WIRE_FUNC(arm_swd, PROBER_DEBUG_RAMFUNC) uint32_t swd_read_bits(const scan_clock_t *clock, unsigned count, uint32_t half)
 {
     if (!clock)
         return swd_scheduled(count, 0U, false, half);
@@ -224,7 +224,7 @@ static PROBER_DEBUG_RAMFUNC uint32_t swd_read_bits(const scan_clock_t *clock, un
     return value;
 }
 
-static PROBER_DEBUG_RAMFUNC void swd_write_bits(const scan_clock_t *clock, uint32_t tx, unsigned count, uint32_t half)
+static PROBEX_WIRE_FUNC(arm_swd, PROBER_DEBUG_RAMFUNC) void swd_write_bits(const scan_clock_t *clock, uint32_t tx, unsigned count, uint32_t half)
 {
     set_swdio(tx & 1U);
     if (!clock) {
@@ -324,7 +324,7 @@ static inline ATTR_ALWAYS_INLINE bool swd_phase(const scan_clock_t *clock, unsig
 }
 
 
-PROBER_DEBUG_RAMFUNC
+PROBEX_WIRE_FUNC(arm_swd, PROBER_DEBUG_RAMFUNC)
 bool swd_wire_phase(unsigned period, unsigned clocks, bool drive, uint32_t tx,
                     uint32_t *capture, uint32_t *prefix)
 {
@@ -347,7 +347,7 @@ static bool swd_start(uint32_t hz, bool drive_data)
     const scan_clock_t *clock = fixed_clock(hz);
     const uint32_t half = probex_board_jtag_half_period_cycles(hz);
     /* At 8 MHz both word kernels use the overlay, while scalar phases are timed. */
-    if (hz >= 8000000U && !scan_overlay_select_rate(SCAN_OVERLAY_SWD, half))
+    if (!scan_overlay_select_rate(SCAN_OVERLAY_SWD, hz >= 8000000U ? half : 0U))
         return false;
 #ifdef PROBEX_CDC_SHARED_TDI_TDO
     if (!probex_board_two_wire_pins_acquire(drive_data))
@@ -405,6 +405,7 @@ bool probex_swd_sequence(unsigned bits, bool drive, uint64_t tx, uint64_t *rx)
         swd_wire_sequence(s_swd_half, bits, drive, tx, rx);
 }
 
+PROBEX_WIRE_FUNC(arm_swd, PROBER_DEBUG_RAMFUNC)
 static bool swd_exchange(uint8_t request, uint32_t *data, uint8_t *ack, unsigned idle, unsigned attempts, uint8_t *retries)
 {
     *ack = 0U;
@@ -439,6 +440,7 @@ HSLINK_SWD_BITMAP_CLOCKS(DECLARE_WORD_KERNELS)
 
 /* The active overlay supplies the same header-driven kernels for DP/AP
  * commands and DRW bursts. Missing directions use the scheduled wire. */
+PROBEX_WIRE_FUNC(arm_swd, PROBER_DEBUG_RAMFUNC)
 static swd_word_kernel_t swd_word_kernel(bool write)
 {
     switch (s_swd_hz) {
@@ -486,6 +488,7 @@ bool hslink_swd_batch_read_idle(void)
 }
 
 
+PROBEX_WIRE_FUNC(arm_swd, PROBER_DEBUG_RAMFUNC)
 static bool swd_word_slice(swd_word_kernel_t kernel, unsigned *remaining, uintptr_t buffer,
                            unsigned transitions, uint8_t *ack)
 {
@@ -611,6 +614,7 @@ bool probex_hpm_swd_timed_transfer(unsigned request, uint32_t *word)
 #endif
 #endif
 
+PROBEX_WIRE_FUNC(arm_swd, PROBER_DEBUG_RAMFUNC)
 static bool swd_fixed_recover(uint8_t request, uint32_t *data, uint8_t *ack)
 {
     const bool read = (request & SWD_REQ_READ) != 0U;
@@ -631,6 +635,7 @@ static bool swd_fixed_recover(uint8_t request, uint32_t *data, uint8_t *ack)
 
 /* Share the word kernels across managed DP/AP operations. Requests with
  * retry receipts or an overrun data phase need the full wire engine. */
+PROBEX_WIRE_FUNC(arm_swd, PROBER_DEBUG_RAMFUNC)
 bool probex_swd_exchange(uint8_t request, uint32_t *data, uint8_t *ack, uint8_t *retries)
 {
     swd_word_kernel_t kernel = swd_word_kernel(!(request & SWD_REQ_READ));
@@ -695,6 +700,7 @@ static bool hslink_swd_drw_burst(swd_word_kernel_t kernel, unsigned words,
     return true;
 }
 
+PROBEX_WIRE_FUNC(arm_swd, PROBER_DEBUG_RAMFUNC)
 bool probex_swd_mem_ap_burst(unsigned words, const uint8_t *write, uint8_t *read, bool *wait)
 {
     *wait = false;
@@ -746,7 +752,7 @@ bool probex_wire_jtag_prepare(uint32_t hz)
         return false;
     const scan_clock_t *clock = fixed_clock(hz);
     const uint32_t half = probex_board_jtag_half_period_cycles(hz);
-    if (clock && !scan_overlay_select_rate(SCAN_OVERLAY_ARM_JTAG, half))
+    if (!scan_overlay_select_rate(SCAN_OVERLAY_ARM_JTAG, clock ? half : 0U))
         return false;
     s_jtag_clock = clock;
     s_jtag_half = half;
@@ -758,7 +764,7 @@ static inline ATTR_ALWAYS_INLINE unsigned jtag_slice_limit(void)
     return MIN(HSLINK_JTAG_SLICE_CLOCKS, fgpio_slice_clocks(PROBER_BOARD_CPU_CLOCK_HZ, s_jtag_half));
 }
 
-static PROBER_DEBUG_RAMFUNC bool jtag_fgpio_deadline(const uint8_t *cycles, uint8_t *tdo, size_t count)
+static PROBEX_WIRE_FUNC(arm_jtag, PROBER_DEBUG_RAMFUNC) bool jtag_fgpio_deadline(const uint8_t *cycles, uint8_t *tdo, size_t count)
 {
     const unsigned half = s_jtag_half;
     const unsigned limit = jtag_slice_limit();
@@ -919,7 +925,7 @@ PROBER_DEBUG_RAMFUNC bool hslink_jtag_repeat(bool tms, bool tdi, size_t count)
 
 /* Slower dividers use cycle deadlines for the packed frame. Keep TCK
  * low between IRQ slices and carry the wire position across each pause. */
-static PROBER_DEBUG_RAMFUNC uint32_t jtag_timed_bits(uint32_t tdi, uint32_t tms, unsigned count, unsigned half)
+static PROBEX_WIRE_FUNC(arm_jtag, PROBER_DEBUG_RAMFUNC) uint32_t jtag_timed_bits(uint32_t tdi, uint32_t tms, unsigned count, unsigned half)
 {
     uint32_t captured = 0U;
     uint32_t edge = read_csr(CSR_MCYCLE);
@@ -1026,7 +1032,7 @@ static inline ATTR_ALWAYS_INLINE bool arm_jtag_packed_dr_enabled(void)
 
 /* A complete DR frame from Idle. Three entry clocks, then the data bits
  * and two exit clocks. The final DR clock and Update clock carry TMS=1. */
-static PROBER_DEBUG_RAMFUNC bool jtag_dr_frame(uint64_t request, unsigned width, uint32_t idle, uint64_t *response)
+static PROBEX_WIRE_FUNC(arm_jtag, PROBER_DEBUG_RAMFUNC) bool jtag_dr_frame(uint64_t request, unsigned width, uint32_t idle, uint64_t *response)
 {
     const uint64_t tdi = request << 3U;
     /* A direct frame clocks idle in a counted loop. Only the generic
@@ -1249,15 +1255,14 @@ static probex_status_t paced_stream_start(const debug_transport_dmi_stream_t *st
         return jtag_paced_cjtag_stream_start(stream, transport.clock_hz, idle, address, period_us, total, frame);
     if (!s_jtag_clock || !s_jtag_clock->dmi)
         return PROBER_STATUS_UNAVAILABLE;
-    const uint32_t scan_us = (uint32_t)(((46U + idle) * 1000000ULL + s_jtag_clock->hz - 1U) / s_jtag_clock->hz);
-    if (period_us < scan_us + (s_jtag_clock->hz == 30000000U ? 2U : 3U))
-        return PROBER_STATUS_UNAVAILABLE;
     return jtag_paced_stream_start(stream, s_jtag_clock->dmi, idle, address, period_us, total, frame);
 }
 
 const probex_paced_stream_t hslink_paced_stream = {
     .slot_bytes = PROBEX_PACED_SLOT_BYTES,
     .start_word = paced_stream_start,
+    .timer_preempt = jtag_paced_is_preempting,
+    .cdc_out_hold = jtag_paced_cdc_out_hold,
     .start_set = jtag_paced_set_start,
     .rt_source = {jtag_paced_poll, jtag_paced_runway_cycles},
     .ready = jtag_paced_stream_ready,
@@ -1302,7 +1307,7 @@ static PROBER_FUNCTION_OPTIMIZE_O3 uint32_t jtag_periodic_fixed_word(
     }
     if (period_cycles != 0U) {
         restore_global_irq(irq);
-        const uint32_t status = jtag_paced_capture(stream, scan, address, records, stride, count, idle, late);
+        const uint32_t status = jtag_paced_capture(stream, scan, address, records, stride, count, idle, period_cycles, late);
         if (status != 0U)
             return status;
         issued = count - 1U;
@@ -1364,7 +1369,7 @@ dmi_error:
 /* Read-on-address SBA needs one SBADDRESS0 write and one SBDATA0 read.
  * The next write returns the preceding word. The DTM caller drains the
  * final pending read after the batch. */
-/* Keep the batch dispatcher in XIP. The calibrated scan kernels stay in ILM. */
+/* Only the acquired four-wire backend registers this callback. */
 static PROBER_FUNCTION_OPTIMIZE_O3 uint32_t jtag_periodic_batch(
     const debug_transport_dmi_stream_t *stream, const debug_dmi_sample_region_t *regions,
     uint8_t region_count, uint16_t words, uint8_t width, uint8_t *records, uint32_t stride,
@@ -1381,7 +1386,7 @@ static PROBER_FUNCTION_OPTIMIZE_O3 uint32_t jtag_periodic_batch(
 
     const dmi_kernel_t scan = s_jtag_clock->dmi;
     if (period_cycles != 0U) {
-        if (s_jtag_clock->hz != 30000000U || period_cycles != PROBER_BOARD_CPU_CLOCK_HZ / 200000U ||
+        if (period_cycles % (PROBER_BOARD_CPU_CLOCK_HZ / 1000000U) != 0U ||
             region_count != 1U || words != 1U || width != 4U || count < 2U || late == NULL)
             return UINT32_MAX;
         return jtag_periodic_fixed_word(stream, scan, regions[0].address, records, stride, count,

@@ -386,9 +386,15 @@ printf '%s\n' 'SCAN_IMAGE(SCAN_OVERLAY_SWD, 6, scan_arm_swd_6)' \
     'SCAN_IMAGE(SCAN_OVERLAY_ARM_JTAG, 9, scan_arm_jtag_9)' \
     'SCAN_IMAGE(SCAN_OVERLAY_ARM_JTAG, 6, scan_arm_jtag_6)' \
     'SCAN_IMAGE(SCAN_OVERLAY_WCH_RVSWD, 9, scan_wch_rvswd_9)' > "${WORK}/scan_overlay/evk_scan_images.inc"
-for mode in evk compact; do
+for mode in evk compact evk_wire compact_wire ob_wire; do
     overlay_flags=(-DPROBEX_USE_SCAN_OVERLAY=1 -DPROBEX_SCAN_OVERLAY_ENABLED=1)
-    if [[ "$mode" == compact ]]; then
+    if [[ "$mode" == *_wire ]]; then
+        overlay_flags+=(-DPROBEX_WIRE_OVERLAY=1)
+    fi
+    if [[ "$mode" == ob_wire ]]; then
+        overlay_flags+=(-DPROBEX_OB_FGPIO_PACED=1)
+    fi
+    if [[ "$mode" == compact* ]]; then
         overlay_flags+=(-DPROBEX_COMPACT_ILM=1 -DPROBEX_ENABLE_ARM=0 -DPROBEX_JTAG_COMPAT_IR_MAX_HZ=20000000U
                         -ffunction-sections -fdata-sections -Wl,--gc-sections src/jtag/jtag_gpio.c)
     fi

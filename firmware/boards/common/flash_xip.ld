@@ -302,6 +302,7 @@ SECTIONS
         @PROBEX_SCAN_OVERLAY_LOAD_SIZE@;
     __scan_ilm_end = ALIGN(__scan_overlay_start + __overlay_size__, 8);
 
+@PROBEX_WIRE_LAYOUT@
     .hslink_boot_state (NOLOAD) : {
         KEEP(*(.hslink_boot_state))
     } > HSLINK_STATE

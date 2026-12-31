@@ -129,6 +129,8 @@ endif()
 
 set(CUSTOM_GCC_LINKER_FILE "${CMAKE_CURRENT_BINARY_DIR}/generated/flash_xip.ld")
 include(cmake/evk_scan_overlay.cmake)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/boards/common/wire_overlay.ld" PROBEX_WIRE_LAYOUT)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS boards/common/wire_overlay.ld)
 set(PROBEX_RAM_RESERVE 1K)
 if(PROBEX_BOARD STREQUAL "akalink_lite")
     set(PROBEX_RAM_RESERVE 0)
@@ -156,6 +158,11 @@ elseif(PROBEX_BOARD STREQUAL "hpm5301evklite" OR PROBEX_BOARD STREQUAL "hpm5300e
     # resident. A foreground XIP miss can delay the next GPTMR interrupt.
     set(PROBEX_HOT_SECTIONS [=[
         *fgpio_swd.c.obj(.rodata.*)
+        /* Keep the repeated SBA operations and RTT checks in ILM even
+         * when the high-level memory and discovery code runs from XIP. */
+        *(.text.sba_write_memory_autoincrement_* .text.sba_read_memory_stream_burst*)
+        *(.text.consume_sba_pipeline_result .text.submit_sba_pipeline_read .text.sba_configure_readback)
+        *(.text.sba_disable_streaming_checked .text.riscv_debug_memory_exact_sba .text.rd_rtt_read_and_check)
         *arm_paced.c.obj(.rodata.s_stream_ops .text.stream_active .text.stream_profile
                          .text.stream_hold .text.stream_ready .text.stream_take)
         *(.text.probex_stream_has_ready_frame .text.probex_stream_take_ready_frame .text.probex_stream_tunnel)
@@ -167,6 +174,12 @@ elseif(PROBEX_BOARD STREQUAL "hpm5301evklite" OR PROBEX_BOARD STREQUAL "hpm5300e
     ]=])
 endif()
 
+if(PROBEX_BOARD MATCHES "^hpm530(0evk|1evklite)$" OR PROBEX_BOARD STREQUAL "probex_ob")
+    string(APPEND PROBEX_HOT_SECTIONS [=[
+        *(.text.cjtag_continuous_* .text.cjtag_select_continuous_clock .text.cjtag_raw_execute)
+    ]=])
+endif()
+
 set(probex_nds_layout OFF)
 if(TOOLCHAIN STREQUAL "nds-gcc" OR
         (NOT TOOLCHAIN AND "$ENV{HPM_SDK_TOOLCHAIN_VARIANT}" STREQUAL "nds-gcc"))
@@ -175,9 +188,6 @@ endif()
 
 # Keep the dispatch region in input order. Lite trades foreground RISC-V
 # setup for DAP code, while Pro uses the tail after its largest scan image.
-# The NDS GCC Release map gives the section-relative offsets of the first
-# untouched object (tunnel_riscv_memory in ILM and arm_jtag in XIP). Pad
-# only a shrinking region. Never truncate code or change any clock table.
 if(PROBEX_BOARD STREQUAL "akalink_lite")
     set(PROBEX_DISPATCH_LAYOUT [=[
         *main.c.obj(.fast.*)
@@ -190,27 +200,37 @@ if(PROBEX_BOARD STREQUAL "akalink_lite")
         *tunnel_jtag.c.obj(.fast.*)
         *tunnel_reset.c.obj(.fast.*)
         *tunnel_riscv.c.obj(.fast.*)
+        *tunnel_riscv_memory.c.obj(.fast.*)
         *(.dap_ilm.*)
     ]=])
     if(probex_nds_layout)
-        # The old NDS Release offsets were 0x4a98 after the copy helpers
-        # and 0xa2be after dispatch. Reclaim 896 of the 908 bytes from the
-        # two cold copies and another 160 from JTAG acquisition. Move each
-        # following group by whole 32-byte blocks, never truncate growth.
-        set(PROBEX_LITE_COPY_BOUNDARY ". = MAX(., 0x4718);")
-        string(APPEND PROBEX_DISPATCH_LAYOUT "        . = MAX(., 0x9e9e);")
+        # Preserve the NDS Release fetch offsets of the timer and word
+        # samplers after relaxing calls to the replaceable wire functions.
+        set(PROBEX_LITE_SAMPLE_ALIGNMENT ". = ALIGN(32) + 10;")
+        string(APPEND PROBEX_DISPATCH_LAYOUT [=[
+        *(EXCLUDE_FILE (*arm_paced.c.obj *jtag_paced.c.obj) .fast.*)
+        ]=])
+        set(jtag_timer_offset 16)
+        set(arm_timer_offset 4)
+        set(periodic_offset 4)
     endif()
     string(CONFIGURE "${PROBEX_HOT_SECTIONS}" PROBEX_HOT_SECTIONS @ONLY)
 elseif(PROBEX_BOARD STREQUAL "hslink_pro")
     # The shared SWD reader is 32-byte aligned. Let the linker pad its
     # input section, without realigning the entire resident code region.
     set(PROBEX_FAST_ADDRESS "ALIGN(8)")
+    if(probex_nds_layout)
+        set(timer_objects "*arm_paced.c.obj *jtag_paced.c.obj")
+        set(jtag_timer_offset 28)
+        set(arm_timer_offset 24)
+        set(periodic_offset 12)
+    endif()
     set(PROBEX_DISPATCH_LAYOUT [=[
         /* Keep the wire group in input order. RISC-V call relaxation in
          * unrelated code can otherwise shift SWD by a halfword. The Pro
          * Release reference starts swd_wire_finish at 0x128d4, offset
          * 20 within a 32-byte fetch block. Only pad between objects. */
-        *(EXCLUDE_FILE (*swd_wire.c.obj *fgpio_wch_rvswd.c.obj *board_profile.c.obj
+        *(EXCLUDE_FILE (@timer_objects@ *swd_wire.c.obj *fgpio_wch_rvswd.c.obj *board_profile.c.obj
                         *board_io.c.obj *scan_hal.c.obj *scan.c.obj *scan_d25.S.obj
                         *cjtag.c.obj *hpm_dmav2_drv.c.obj) .fast.*)
         . = ALIGN(32) + 20;
@@ -220,25 +240,46 @@ elseif(PROBEX_BOARD STREQUAL "hslink_pro")
         *scan_hal.c.obj(.fast.*)
         *scan.c.obj(.fast.*)
         *cjtag.c.obj(.fast.*)
-        /* The timer loads both the rate and the TX entry on each SWD
-         * read, including the idle tail. Keep the table off XIP as on Lite. */
-        *scan.c.obj(.rodata.s_fixed_clocks)
-        /* These callbacks and the vendor IN handoff run between timer
-         * releases. A foreground XIP miss can delay interrupt entry even
-         * though the SWD kernel itself is in ILM. Keep setup/abort in XIP. */
-        *arm_paced.c.obj(.rodata.s_stream_ops .text.stream_active .text.stream_profile
-                         .text.stream_hold .text.stream_ready .text.stream_take)
-        *(.text.probex_stream_has_ready_frame .text.probex_stream_take_ready_frame .text.probex_stream_tunnel)
-        *(.text.usb_deadline_after_ms .text.usb_dcd_edpt_xfer .text.usbd_get_ep_mps)
-        *(.text.finish_deferred_mode .text.usbd_event_ep_*_complete_handler)
-        *(.text.probex_pal_watchdog_kick .text.ewdg_refresh .text.probex_usb_take_reboot_request)
-        *(.text.probex_hpm_sampling_irq_active .text.probex_board_cdc_tx_ready .text.uart_unlock)
         /* VTref polling remains live during word-paced SWD. A cold Flash
          * fetch at the first ADC completion can delay the 5 us timer IRQ. */
         *board_io.c.obj(.text.commit_voltage_sample* .rodata.s_voltage_presets
                         .text.set_port .text.set_power)
         *(.text.cdc_uart_bridge_is_open .text.probex_spi_poll)
         /* Shared RVSWD and the scheduled SWD reader follow this group. */
+    ]=])
+endif()
+if(PROBEX_BOARD STREQUAL "akalink_lite" OR PROBEX_BOARD STREQUAL "hslink_pro")
+    if(probex_nds_layout)
+        # Offsets in a 32-byte fetch block, measured on the original NDS
+        # Release builds. Only pad between objects, never inside a loop.
+        string(APPEND PROBEX_DISPATCH_LAYOUT [=[
+        . = ALIGN(32) + @jtag_timer_offset@;
+        *jtag_paced.c.obj(.fast.*)
+        . = ALIGN(32) + @arm_timer_offset@;
+        *arm_paced.c.obj(.fast.*)
+        . = ALIGN(32) + @periodic_offset@;
+        ]=])
+    endif()
+    string(CONFIGURE "${PROBEX_DISPATCH_LAYOUT}" PROBEX_DISPATCH_LAYOUT @ONLY)
+    # Board-specific rules may already have placed some of these inputs.
+    string(APPEND PROBEX_DISPATCH_LAYOUT [=[
+        /* DMI bursts and periodic loops call resident guards per slice.
+         * Keep those direct calls in range of linker relaxation. */
+        *scan.c.obj(.text.jtag_periodic_* .text.jtag_dmi_burst .text.jtag_dmi_status_word .text.hslink_dmi_burst)
+        /* The timer loads both the rate and the TX entry on each SWD
+         * read, including the idle tail. Keep the table in ILM on both boards. */
+        *scan.c.obj(.rodata.s_fixed_clocks)
+        /* These callbacks and the vendor IN handoff run between timer
+         * releases. A foreground XIP miss can delay interrupt entry even
+         * though the SWD kernel itself is in ILM. */
+        *arm_paced.c.obj(.rodata.s_stream_ops .text.stream_active .text.stream_profile
+                         .text.stream_hold .text.stream_ready .text.stream_take
+                         .text.capture_allows_request .text.stream_abort .text.stream_reset)
+        *(.text.probex_stream_has_ready_frame .text.probex_stream_take_ready_frame .text.probex_stream_tunnel)
+        *(.text.usb_deadline_after_ms .text.usb_dcd_edpt_xfer .text.usbd_get_ep_mps)
+        *(.text.finish_deferred_mode .text.usbd_event_ep_*_complete_handler)
+        *(.text.probex_pal_watchdog_kick .text.ewdg_refresh .text.probex_usb_take_reboot_request)
+        *(.text.probex_hpm_sampling_irq_active .text.probex_board_cdc_tx_ready .text.uart_unlock)
     ]=])
 endif()
 if(probex_nds_layout AND (PROBEX_BOARD STREQUAL "akalink_lite" OR PROBEX_BOARD STREQUAL "hslink_pro"))
@@ -505,6 +546,13 @@ if(NOT PROBEX_BOARD STREQUAL "hslink_pro")
     endif()
 endif()
 
+# All single-core FGPIO builds share the same foreground/stream boundary.
+# XIP is for command decoding and setup, never for the per-sample loop.
+target_compile_definitions(app PRIVATE
+    PROBEX_FGPIO_WORD_PLAN=1 PROBEX_WIRE_OVERLAY=1
+    PROBEX_SCAN_SHARED_XIP=1 PROBEX_PROGBUF_ENTRY_XIP=1 PROBEX_LIMIT_DEBUG_ILM=1
+)
+sdk_compile_definitions(-DPROBEX_USE_SCAN_OVERLAY=1)
 if(PROBEX_BOARD STREQUAL "hslink_pro" OR PROBEX_BOARD STREQUAL "akalink_lite")
     if(PROBEX_BOARD STREQUAL "akalink_lite")
         if(probex_nds_layout)
@@ -522,9 +570,6 @@ if(PROBEX_BOARD STREQUAL "hslink_pro" OR PROBEX_BOARD STREQUAL "akalink_lite")
             PROBEX_JTAG_ACQUIRE_XIP=1)
         sdk_app_src(boards/akalink_lite/board_backend.c boards/akalink_lite/log_uart.c)
     else()
-        # Splitting the kernels must not promote the foreground RISC-V
-        # command dispatcher and cJTAG setup code from Flash to ILM.
-        target_compile_definitions(app PRIVATE PROBEX_SCAN_SHARED_XIP=1)
         # Pro also uses this driver for SPI. Lite uses it only for RX
         # setup and recovery. Its CDC TX path programs DMA directly.
         set(probex_sdk_dma "$ENV{HPM_SDK_BASE}/drivers/src/hpm_dmav2_drv.c")
@@ -537,8 +582,7 @@ if(PROBEX_BOARD STREQUAL "hslink_pro" OR PROBEX_BOARD STREQUAL "akalink_lite")
             PROBEX_HSLINK_EXTERNAL_SPI2=1 PROBEX_SPI_NO_CONFIG_IO=1)
         sdk_app_src(boards/common/spi0_dma.c src/protocol/tunnel_spi.c)
     endif()
-    sdk_compile_definitions(-DPROBEX_HSLINK_WCH=1 -DPROBEX_COMPACT_ILM=1 -DPROBEX_USE_SCAN_OVERLAY=1)
-    target_compile_definitions(app PRIVATE PROBEX_LIMIT_DEBUG_ILM=1)
+    sdk_compile_definitions(-DPROBEX_HSLINK_WCH=1 -DPROBEX_COMPACT_ILM=1)
     # The compatibility IR scan needs a supported rate at or below
     # 25 MHz. Both compact boards have 20 MHz four-wire JTAG, then 30.
     target_compile_definitions(app PRIVATE PROBEX_WCH_RVSWD_BURST=1 PROBEX_JTAG_COMPAT_IR_MAX_HZ=20000000U)
@@ -584,7 +628,6 @@ elseif(PROBEX_BOARD STREQUAL "probex_ob")
         message(FATAL_ERROR "PROBEX_OB_JTAG_GUARD_25MHZ must be a decimal integer from 0 to 255 without leading zeros")
     endif()
     sdk_compile_definitions(
-        -DPROBEX_USE_SCAN_OVERLAY=0
         # ProbeX submits at most 8 KiB per transfer. One qTD covers 16 KiB.
         -DUSB_SOC_DCD_QTD_COUNT_EACH_ENDPOINT=2
         -DPROBEX_ENABLE_ARM=0
@@ -592,7 +635,6 @@ elseif(PROBEX_BOARD STREQUAL "probex_ob")
         -DPROBEX_ENABLE_RISCV=1
         -DPROBEX_ENABLE_CJTAG=1
     )
-    sdk_linker_global_symbols("_probex_no_scan_overlay=1")
     target_compile_definitions(app PRIVATE
         "PROBER_USB_TYPE=PROBER_USB_TYPE_OB"
         "PROBEX_CDC_UART_PINS=\"board_pins.h\""
@@ -603,8 +645,6 @@ elseif(PROBEX_BOARD STREQUAL "probex_ob")
     )
     target_compile_definitions(app PRIVATE
         PROBEX_OB_FGPIO_PACED=1
-        PROBEX_PROGBUF_ENTRY_XIP=1
-        PROBEX_LIMIT_DEBUG_ILM=1
         PROBEX_JTAG_SBA_READ_GUARD_30MHZ=2U
         PROBEX_USB_POLL_RAMFUNC=1
     )
@@ -623,7 +663,6 @@ elseif(PROBEX_BOARD STREQUAL "probex_ob")
         boards/common/cjtag_raw.c
     )
 else()
-    sdk_compile_definitions(-DPROBEX_USE_SCAN_OVERLAY=1)
     if(PROBEX_EVK_EXTERNAL_QSPI)
         target_compile_definitions(app PRIVATE PROBEX_EVK_EXTERNAL_QSPI=1)
     endif()
@@ -719,13 +758,11 @@ add_custom_target(check_dm_ilm ALL
             "${CMAKE_OBJDUMP}" "$<TARGET_FILE:${APP_ELF_NAME}>"
     DEPENDS ${APP_ELF_NAME} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_dm_ilm.py"
     VERBATIM)
-if(PROBEX_BOARD STREQUAL "akalink_lite" OR PROBEX_BOARD STREQUAL "hslink_pro")
-    add_custom_target(check_scan_images ALL
-        COMMAND "${PYTHON_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_scan_images.py"
-                "${CMAKE_OBJDUMP}" "$<TARGET_FILE:${APP_ELF_NAME}>" "${PROBEX_BOARD}"
-        DEPENDS ${APP_ELF_NAME} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_scan_images.py"
-        VERBATIM)
-endif()
+add_custom_target(check_scan_images ALL
+    COMMAND "${PYTHON_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_scan_images.py"
+            "${CMAKE_OBJDUMP}" "$<TARGET_FILE:${APP_ELF_NAME}>" "${PROBEX_BOARD}"
+    DEPENDS ${APP_ELF_NAME} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_scan_images.py"
+    VERBATIM)
 if(PROBEX_BOARD STREQUAL "akalink_lite")
     add_custom_target(check_lite_ilm ALL
         COMMAND "${PYTHON_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_lite_ilm.py"

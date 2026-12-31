@@ -252,7 +252,11 @@ static probex_status_t spi_command(const probex_session_t *session, const tunnel
     }
 }
 
+/* Single-core FGPIO probes run command decoding in XIP before entering a wire
+ * kernel. Stream callbacks and the timer never dispatch these commands. */
+#ifndef PROBEX_SCAN_SHARED_XIP
 PROBER_DEBUG_RAMFUNC
+#endif
 probex_status_t tunnel_spi_handle(probex_session_t *session, const tunnel_frame_t *request, tunnel_reply_t *reply)
 {
     const uint8_t id = request->instance;

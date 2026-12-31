@@ -144,6 +144,10 @@ PROBER_LAYOUT_ASSERT_NO_TAIL_PADDING(riscv_ndm_reset_t, method);
  */
 unsigned riscv_debug_fixed_clocks(uint32_t period_us);
 #endif
+#ifdef PROBEX_FGPIO_WORD_PLAN
+uint16_t riscv_debug_word_min_us(uint32_t clock_hz);
+#endif
+
 probex_status_t riscv_debug_paced_word_start(uint64_t address, uint32_t period_us,
                                            uint32_t total, uint16_t frame);
 probex_status_t riscv_debug_paced_sample_stop(void);

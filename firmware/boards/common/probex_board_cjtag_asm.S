@@ -8,8 +8,12 @@
  * The mode-2 body uses absolute mcycle deadlines and samples TMSC while
  * still input. Interrupt admission and restoration remain per eight bits.
  */
+#ifdef PROBEX_WIRE_OVERLAY
+#define CJTAG_SCHEDULE_SECTION .wire.cjtag
+#else
 #define CJTAG_SCHEDULE_SECTION .fast
-#define CJTAG_DMI_SECTION .fast
+#endif
+#define CJTAG_DMI_SECTION CJTAG_SCHEDULE_SECTION
     .section CJTAG_SCHEDULE_SECTION, "ax", @progbits
     .align 5
 #define CJTAG_D25_FGPIO_BASE 0x000c0000

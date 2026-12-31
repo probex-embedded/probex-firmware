@@ -921,7 +921,9 @@ static probex_status_t validate_memory_wire_request(const tunnel_frame_t *reques
     return request->body[11] == 0U ? PROBER_STATUS_OK : PROBER_STATUS_INVALID_ARGUMENT;
 }
 
+#ifndef PROBEX_SCAN_SHARED_XIP
 PROBER_DEBUG_RAMFUNC
+#endif
 probex_status_t trv_handle_memory(const tunnel_frame_t *request, tunnel_reply_t *reply, uint16_t response_limit)
 {
     size_t data_length;

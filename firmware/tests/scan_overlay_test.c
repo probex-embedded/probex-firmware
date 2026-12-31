@@ -31,7 +31,18 @@ IMAGE(scan_arm_swd, first_image, 0);
 IMAGE(scan_arm_jtag, first_image, 0);
 IMAGE(scan_riscv, first_image, 0);
 IMAGE(scan_cjtag, first_image, 0);
+#ifdef PROBEX_WIRE_OVERLAY
+uint8_t __wire_start[4];
+static unsigned wire_copies;
+IMAGE(wire_arm_swd, first_image, 4);
+IMAGE(wire_arm_jtag, second_image, 4);
+IMAGE(wire_cjtag, third_image, 4);
+IMAGE(wire_wch_sdi, first_image, 4);
+IMAGE(wire_wch_rvswd, second_image, 4);
+IMAGE(scan_wch_sdi, first_image, 0);
+#else
 IMAGE(scan_wch_sdi, first_image, 4);
+#endif
 IMAGE(scan_arm_jtag_6, third_image, 4);
 IMAGE(scan_wch_rvswd_9, first_image, 4);
 IMAGE(scan_wch_rvswd, first_image, 0);
@@ -57,6 +68,12 @@ void *probex_memcpy(void *dst, const void *src, size_t size)
     if (dst == __engine_overlay_start) {
         assert(!debug_engine_enter(DEBUG_ENGINE_ARM));
         assert(!debug_engine_enter(DEBUG_ENGINE_RISCV));
+    }
+#endif
+#ifdef PROBEX_WIRE_OVERLAY
+    if (dst == __wire_start) {
+        ++wire_copies;
+        return memcpy(dst, src, size);
     }
 #endif
     ++copies;
@@ -93,20 +110,54 @@ bool probex_board_jtag_execute(const uint8_t *cycles, uint8_t *tdo, size_t bits,
 
 int main(void)
 {
+    assert(!scan_overlay_select(SCAN_OVERLAY_COUNT));
+#ifdef PROBEX_OB_FGPIO_PACED
+    assert(scan_overlay_select_rate(SCAN_OVERLAY_ARM_JTAG, 9U));
+    assert(!scan_overlay_select_rate(SCAN_OVERLAY_SWD, 6U));
+    assert(!scan_overlay_select(SCAN_OVERLAY_WCH_SDI));
+    assert(!scan_overlay_select_rate(SCAN_OVERLAY_WCH_RVSWD, 9U));
+    stream_active = true;
+    assert(!scan_overlay_select(SCAN_OVERLAY_CJTAG));
+    assert(copies == 1U && wire_copies == 1U);
+    stream_active = false;
+    assert(scan_overlay_select(SCAN_OVERLAY_CJTAG));
+    assert(!memcmp(__wire_start, third_image, 4));
+    assert(scan_overlay_select_rate(SCAN_OVERLAY_ARM_JTAG, 6U));
+    assert(!memcmp(__wire_start, second_image, 4));
+    assert(!memcmp(__scan_overlay_start, third_image, 4));
+    assert(copies == 2U && wire_copies == 3U);
+    return 0;
+#endif
     assert(scan_overlay_select_rate(SCAN_OVERLAY_SWD, 6U));
     assert(copies == 1U && memcmp(__scan_overlay_start, first_image, 4U) == 0);
 
+#ifdef PROBEX_WIRE_OVERLAY
+    assert(wire_copies == 1U && !memcmp(__wire_start, first_image, 4));
+#endif
     hardware_active = true;
     assert(scan_overlay_select_rate(SCAN_OVERLAY_SWD, 6U));
     assert(!scan_overlay_select_rate(SCAN_OVERLAY_SWD, 9U));
     assert(!scan_overlay_select_rate(SCAN_OVERLAY_ARM_JTAG, 9U));
+#ifdef PROBEX_WIRE_OVERLAY
+    assert(!scan_overlay_select(SCAN_OVERLAY_CJTAG));
+#endif
     hardware_active = false;
     stream_active = true;
     assert(!scan_overlay_select_rate(SCAN_OVERLAY_ARM_JTAG, 9U));
     assert(copies == 1U && memcmp(__scan_overlay_start, first_image, 4U) == 0);
 
+#ifdef PROBEX_WIRE_OVERLAY
+    assert(!scan_overlay_select(SCAN_OVERLAY_WCH_SDI));
+    assert(wire_copies == 1U && !memcmp(__wire_start, first_image, 4));
+#endif
     stream_active = false;
     assert(scan_overlay_select_rate(SCAN_OVERLAY_SWD, 9U));
+#ifdef PROBEX_WIRE_OVERLAY
+    assert(wire_copies == 1U);
+    assert(!scan_overlay_select_rate(SCAN_OVERLAY_ARM_JTAG, 99U));
+    assert(!scan_overlay_select(SCAN_OVERLAY_RISCV));
+    assert(wire_copies == 1U);
+#endif
     assert(copies == 2U && memcmp(__scan_overlay_start, third_image, 4U) == 0);
     assert(scan_overlay_select_rate(SCAN_OVERLAY_ARM_JTAG, 9U));
     assert(copies == 3U && memcmp(__scan_overlay_start, second_image, 4U) == 0);
@@ -119,7 +170,12 @@ int main(void)
     assert(scan_overlay_select_rate(SCAN_OVERLAY_CJTAG, 36U));
     assert(!scan_overlay_select_rate(SCAN_OVERLAY_CJTAG, 31U));
     assert(scan_overlay_select_rate(SCAN_OVERLAY_ARM_JTAG, 9U));
+#ifdef PROBEX_WIRE_OVERLAY
+    assert(wire_copies == 5U && !memcmp(__wire_start, second_image, 4));
+    assert(copies == 4U);
+#else
     assert(copies == 3U);  /* A resident loop does not evict the last image. */
+#endif
 
     assert(jtag_gpio_acquire(30000000U, false));
     jtag_gpio_set_compatibility_shifts(true);
@@ -136,10 +192,16 @@ int main(void)
     assert(current_hz == 30000000U && copies == before);
     stream_active = false;
 #endif
+#ifdef PROBEX_WIRE_OVERLAY
+    const unsigned before_sdi = wire_copies;
+#endif
     assert(scan_overlay_select(SCAN_OVERLAY_WCH_SDI));
     unsigned after_sdi = copies;
     assert(scan_overlay_select_rate(SCAN_OVERLAY_WCH_RVSWD, 9U));
     assert(copies == after_sdi + 1U);
     assert(scan_overlay_select_rate(SCAN_OVERLAY_SWD, 9U));
     assert(copies == after_sdi + 2U);
+#ifdef PROBEX_WIRE_OVERLAY
+    assert(wire_copies == before_sdi + 3U && !memcmp(__wire_start, first_image, 4));
+#endif
 }

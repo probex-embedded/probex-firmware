@@ -884,10 +884,16 @@ probex_status_t trv_handle_periodic_memory_region_dump(const tunnel_frame_t *req
     }
     const uint32_t negotiated_samples = (response_limit - RISCV_DEBUG_PERIODIC_REGION_RESPONSE_HEADER) / record_size;
     const debug_transport_status_t transport = debug_transport_get_status();
-    const bool fits_paced_batch = probex_board_info()->paced_jtag_word_batch && transport.configured &&
-        transport.type == DEBUG_TRANSPORT_JTAG_GPIO && transport.clock_hz == 30000000U &&
-        period_us == 5U && region_count == 1U && stream_access_size == 4U && sample_bytes == 4U &&
-        sample_count > 1U && sample_count <= negotiated_samples && sample_count <= maximum_per_frame;
+    bool fits_paced_batch = false;
+#ifdef PROBEX_FGPIO_WORD_PLAN
+    if (probex_board_info()->paced_jtag_word_batch && transport.configured &&
+        transport.type == DEBUG_TRANSPORT_JTAG_GPIO && period_us && period_us <= 32U &&
+        region_count == 1U && stream_access_size == 4U && sample_bytes == 4U &&
+        sample_count > 1U && sample_count <= negotiated_samples && sample_count <= maximum_per_frame) {
+        const uint16_t minimum = riscv_debug_word_min_us(transport.clock_hz);
+        fits_paced_batch = minimum && period_us >= minimum;
+    }
+#endif
     bool fits_fixed_word = false;
 #ifdef PROBEX_JTAG_FIXED_WORD_CAPTURE
 #ifdef PROBEX_JTAG_FIXED_STREAM
@@ -1066,7 +1072,9 @@ bool tunnel_riscv_debug_discard_write_fragment(const tunnel_frame_t *request)
            (request->body_length < 2U || (request->body[1] & RISCV_DEBUG_WRITE_STREAM_START) == 0U);
 }
 
+#ifndef PROBEX_SCAN_SHARED_XIP
 PROBER_DEBUG_RAMFUNC
+#endif
 probex_status_t trv_handle_memory_write_stream(const tunnel_frame_t *request, tunnel_reply_t *reply)
 {
     uint64_t address;

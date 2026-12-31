@@ -14,13 +14,38 @@ static bool paced_word_fits(unsigned tick_us, uint32_t cpu_hz, uint32_t word_cyc
     return word_cycles != 0U && (uint64_t)word_cycles * 100000000U <= (uint64_t)cpu_hz * tick_us * paced_work_percent;
 }
 
-bool probex_paced_ob_word_preempt(uint32_t clock_hz, unsigned period_us, uint32_t cpu_hz, uint32_t word_cycles)
+/* A pipelined 41-bit request needs five TAP transitions. Reserve 300 CPU
+ * cycles for packing and publishing and 35% of each tick for ISR and I/O. */
+static uint32_t word_budget(uint32_t cpu_hz, uint32_t clock_hz, uint32_t idle, bool *bounded)
 {
-    /* Short OB streams defer USB. Run the prepared scan at the timer release
-     * instead of waiting for a foreground turn between USB service steps. */
-    if (clock_hz == 25000000U)
-        return period_us >= 5U && period_us <= 32U && paced_word_fits(period_us, cpu_hz, word_cycles);
-    return probex_paced_timer_tick(clock_hz, period_us, 1U, true, false, cpu_hz, word_cycles) != 0U;
+    if (!cpu_hz || !clock_hz || idle > 18U)
+        return 0U;
+    const uint64_t wire = ((46U + idle) * (uint64_t)cpu_hz + clock_hz - 1U) / clock_hz;
+    const uint64_t work = (wire + 300U) * 100000000U;
+    const uint64_t budget = (uint64_t)cpu_hz * paced_work_percent;
+    const uint64_t minimum = (work + budget - 1U) / budget;
+    *bounded = wire * 1000000U <= (uint64_t)cpu_hz * 7U;
+    if (!*bounded && minimum <= PROBEX_PACED_SHORT_PERIOD_US)
+        return PROBEX_PACED_SHORT_PERIOD_US + 1U;
+    return minimum <= 1000000U ? (uint32_t)minimum : 0U;
+}
+
+uint32_t probex_board_word_min_us(uint32_t cpu_hz, uint32_t clock_hz, uint32_t idle)
+{
+    bool bounded;
+    return word_budget(cpu_hz, clock_hz, idle, &bounded);
+}
+
+probex_word_plan_t probex_paced_word_plan(uint32_t cpu_hz, uint32_t clock_hz,
+                                          uint32_t idle, uint32_t period_us)
+{
+    bool bounded = false;
+    const uint32_t minimum = word_budget(cpu_hz, clock_hz, idle, &bounded);
+    if (!minimum || period_us < minimum || period_us > 1000000U)
+        return PROBEX_WORD_FALLBACK;
+    if (!bounded)
+        return PROBEX_WORD_FOREGROUND;
+    return period_us <= PROBEX_PACED_SHORT_PERIOD_US ? PROBEX_WORD_TIMER : PROBEX_WORD_GUARDED;
 }
 
 unsigned probex_paced_window_tick(uint32_t clock_hz, unsigned period_us, unsigned words)

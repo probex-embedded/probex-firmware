@@ -67,6 +67,20 @@ int main(void)
         assert(hpm_paced_vendor_completion(out_mask | cdc, in_mask, out_mask, last_out) == out_mask);
     }
 
+    /* Derive the scan budget from the clock, including off-grid rates. */
+    assert(probex_paced_word_plan(360000000, 10000000, 10, 10) == PROBEX_WORD_TIMER);
+    assert(probex_paced_word_plan(360000000, 10000000, 11, 10) == PROBEX_WORD_FALLBACK);
+    assert(probex_paced_word_plan(360000000, 10000000, 8, 19) == PROBEX_WORD_TIMER);
+    assert(probex_paced_word_plan(360000000, 8000000, 8, 20) == PROBEX_WORD_TIMER);
+    assert(probex_paced_word_plan(360000000, 12345678, 8, 13) == PROBEX_WORD_TIMER);
+    assert(probex_paced_word_plan(360000000, 10000000, 8, 33) == PROBEX_WORD_GUARDED);
+    assert(probex_paced_word_plan(360000000, 1000000, 8, 100) == PROBEX_WORD_FOREGROUND);
+    assert(probex_paced_word_plan(360000000, 20000000, 19, 20) == PROBEX_WORD_FALLBACK);
+    assert(probex_paced_word_plan(360000000, 0, 0, 10) == PROBEX_WORD_FALLBACK);
+    assert(probex_paced_word_plan(360000000, 25000000, 11, 5) == PROBEX_WORD_TIMER);
+    assert(probex_paced_word_plan(360000000, 30000000, 0, 5) == PROBEX_WORD_TIMER);
+    assert(probex_paced_word_plan(360000000, 20000000, 0, 6) == PROBEX_WORD_TIMER);
+
     assert(probex_paced_timer_tick(20000000U, 5U, 1U, true, false, 360000000U, 1128U) == 0U);
     assert(probex_paced_timer_tick(20000000U, 6U, 1U, true, false, 360000000U, 1128U) == 6U);
     assert(probex_paced_timer_tick(30000000U, 5U, 1U, true, false, 360000000U, 852U) == 5U);
@@ -155,16 +169,6 @@ int main(void)
     assert(!probex_paced_apv2_tick(1000000U, 1000U, 0U));
     assert(!probex_paced_apv2_tick(1000000U, 1000U, 5U));
 
-    /* OB, four-wire JTAG, 46 clocks + 11 idle and 300 cycles of overhead. */
-    for (unsigned us = 5U; us <= 32U; ++us)
-        assert(probex_paced_ob_word_preempt(25000000U, us, 360000000U, 1121U));
-    assert(!probex_paced_ob_word_preempt(25000000U, 4U, 360000000U, 800U));
-    assert(!probex_paced_ob_word_preempt(25000000U, 33U, 360000000U, 1121U));
-    assert(!probex_paced_ob_word_preempt(25000000U, 5U, 360000000U, 0U));
-    assert(probex_paced_ob_word_preempt(25000000U, 5U, 360000000U, 1170U));
-    assert(!probex_paced_ob_word_preempt(25000000U, 5U, 360000000U, 1171U));
-    assert(probex_paced_ob_word_preempt(20000000U, 6U, 360000000U, 1128U));
-    assert(probex_paced_ob_word_preempt(30000000U, 5U, 360000000U, 852U));
     assert(probex_paced_timer_tick(25000000U, 5U, 1U, true, false, 360000000U, 1121U) == 0U);
 
     static const probex_stream_ops_t ops = {

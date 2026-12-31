@@ -77,7 +77,7 @@ static probex_status_t encode_trigger(tunnel_reply_t *reply, uint8_t opcode, con
 #endif
 
 PROBEX_SETUP_COMMAND
-static probex_status_t handle_get_interface_info(const tunnel_frame_t *request, tunnel_reply_t *reply, debug_transport_status_t transport)
+static probex_status_t handle_get_interface_info(const tunnel_frame_t *request, tunnel_reply_t *reply, debug_transport_status_t transport, uint16_t response_limit)
 {
     riscv_dtm_info_t info;
     probex_status_t status;
@@ -159,10 +159,24 @@ static probex_status_t handle_get_interface_info(const tunnel_frame_t *request, 
                               TUNNEL_RISCV_CAP1_DM_WALK | TUNNEL_RISCV_CAP1_WAIT_STOP_SNAPSHOT;
     }
     probex_store_le32(&reply->body[25], capabilities_word1);
-    probex_store_le32(&reply->body[29], direct_dmi ? 0U : TUNNEL_RISCV_CAPABILITIES_WORD2);
+    uint32_t capabilities_word2 = direct_dmi ? 0U : TUNNEL_RISCV_CAPABILITIES_WORD2;
+    reply->body_length = 41U;
+#ifdef PROBEX_FGPIO_WORD_PLAN
+    if (transport.type == DEBUG_TRANSPORT_JTAG_GPIO && response_limit >= 45U) {
+        const uint16_t minimum = riscv_debug_word_min_us(transport.clock_hz);
+        if (minimum) {
+            capabilities_word2 |= TUNNEL_RISCV_CAP2_PACED_WORD;
+            probex_store_le16(&reply->body[41], minimum);
+            probex_store_le16(&reply->body[43], probex_board_info()->paced_stream->slot_bytes);
+            reply->body_length = 45U;
+        }
+    }
+#else
+    (void)response_limit;
+#endif
+    probex_store_le32(&reply->body[29], capabilities_word2);
     probex_store_le32(&reply->body[33], direct_dmi ? 0U : TUNNEL_RISCV_CAPABILITIES_WORD3);
     probex_store_le32(&reply->body[37], info.busy_response_count);
-    reply->body_length = 41U;
     return PROBER_STATUS_OK;
 }
 
@@ -1273,7 +1287,7 @@ probex_status_t tunnel_riscv_debug_handle(probex_session_t *session, const tunne
 
     switch (opcode) {
     case RISCV_DEBUG_OP_GET_INTERFACE_INFO:
-        return handle_get_interface_info(request, reply, transport);
+        return handle_get_interface_info(request, reply, transport, response_limit);
     case RISCV_DEBUG_OP_GET_JTAG_CHAIN:
         return handle_get_jtag_chain(request, reply, transport.generation, response_limit);
     case RISCV_DEBUG_OP_DMI_RESET:

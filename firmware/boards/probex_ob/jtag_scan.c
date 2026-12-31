@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #include "jtag_scan.h"
+#include "scan_overlay.h"
 
 #include <stddef.h>
 
@@ -57,11 +58,12 @@ typedef struct {
     jtag_kernel_t jtag;
     jtag_dmi_kernel_t dmi;
     unsigned slots;
+    unsigned half;
 } jtag_fixed_clock_t;
 
 static const jtag_fixed_clock_t s_fixed_clocks[] = {
 #define JTAG_CLOCK(mhz, low, high) \
-    { (mhz) * 1000000U, probex_ob_jtag_##mhz, probex_ob_dmi_##mhz, PROBEX_OB_SCAN_SLOTS(mhz) },
+    { (mhz) * 1000000U, probex_ob_jtag_##mhz, probex_ob_dmi_##mhz, PROBEX_OB_SCAN_SLOTS(mhz), low },
     PROBEX_OB_JTAG_FIXED_CLOCKS(JTAG_CLOCK)
 #undef JTAG_CLOCK
 };
@@ -124,9 +126,7 @@ static probex_status_t ob_paced_stream_start(const debug_transport_dmi_stream_t 
     const debug_transport_status_t transport = debug_transport_get_status();
     if (transport.type == DEBUG_TRANSPORT_CJTAG_GPIO)
         return jtag_paced_cjtag_stream_start(stream, transport.clock_hz, idle, address, period_us, total, frame);
-    /* Reserve two microseconds per tick for ISR work outside the DMI frame. */
-    if (s_jtag_clock == NULL || period_us < 5U || period_us > 250U ||
-        (46U + idle) * UINT64_C(1000000) > (uint64_t)s_jtag_clock->hz * (period_us - 2U))
+    if (!s_jtag_clock || !s_jtag_clock->dmi)
         return PROBER_STATUS_UNAVAILABLE;
     return jtag_paced_stream_start(stream, s_jtag_clock->dmi, idle, address, period_us, total, frame);
 }
@@ -155,13 +155,18 @@ bool probex_wire_jtag_prepare(uint32_t hz)
     if (!probex_ob_jtag_rate_supported(hz) || clock_get_frequency(clock_cpu0) != PROBER_BOARD_CPU_CLOCK_HZ) {
         return false;
     }
-    s_jtag_clock = fixed_clock(hz);
+    const jtag_fixed_clock_t *clock = fixed_clock(hz);
+    /* The fixed 25 MHz kernel uses seven low slots. The rounded-up
+     * deadline half period would select a different image. */
+    if (!scan_overlay_select_rate(SCAN_OVERLAY_ARM_JTAG, clock ? clock->half : 0U))
+        return false;
+    s_jtag_clock = clock;
     s_jtag_half = probex_board_jtag_half_period_cycles(hz);
     return true;
 }
 
 
-static PROBER_DEBUG_RAMFUNC uint32_t jtag_scheduled(const uint8_t *transitions, unsigned count, uint32_t half)
+static PROBEX_WIRE_FUNC(arm_jtag, PROBER_DEBUG_RAMFUNC) uint32_t jtag_scheduled(const uint8_t *transitions, unsigned count, uint32_t half)
 {
     uint32_t edge = read_csr(CSR_MCYCLE);
     uint32_t samples = 0U;
@@ -481,7 +486,7 @@ static uint32_t jtag_fixed_word_batch(const debug_transport_dmi_stream_t *stream
     const bool fixed_word = s_jtag_clock != NULL && s_jtag_clock->dmi != NULL && idle <= 18U &&
                             region_count == 1U && words == 1U && width == 4U && count >= 2U;
     if (period_cycles != 0U) {
-        if (!fixed_word || s_jtag_clock->hz != 30000000U || period_cycles != PROBER_BOARD_CPU_CLOCK_HZ / 200000U ||
+        if (!fixed_word || period_cycles % (PROBER_BOARD_CPU_CLOCK_HZ / 1000000U) != 0U ||
             late == NULL)
             return UINT32_MAX;
     } else if (!fixed_word) {
@@ -517,7 +522,7 @@ static uint32_t jtag_fixed_word_batch(const debug_transport_dmi_stream_t *stream
 
     if (period_cycles != 0U) {
         const uint32_t result = jtag_paced_capture(stream, s_jtag_clock->dmi, regions[0].address,
-                                                   records, stride, count, idle, late);
+                                                   records, stride, count, idle, period_cycles, late);
         if (result != 0U)
             return result;
         /* The timer filled count - 2 records. Disarming SBA returns the

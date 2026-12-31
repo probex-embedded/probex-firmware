@@ -256,7 +256,7 @@ static inline ATTR_ALWAYS_INLINE void fgpio_rvswd_wait_release(uint32_t deadline
 }
 #endif
 
-PROBEX_WCH_SHARED_RAMFUNC
+PROBEX_WIRE_FUNC(wch_rvswd, PROBEX_WCH_SHARED_RAMFUNC)
 PROBER_FUNCTION_OPTIMIZE_O3
 static void fgpio_rvswd_clock_short_frame(const uint8_t header[9], bool first, const uint32_t *write_payload,
                                          unsigned write_parity, wch_rvswd_capture_t *capture, bool stream)
@@ -380,7 +380,7 @@ static inline __attribute__((always_inline)) void fgpio_rvswd_narrow_low(uint32_
                          [rise] "r"(&FGPIO_CLOCK_DO.SET) : "memory");
 }
 
-PROBEX_WCH_SHARED_RAMFUNC
+PROBEX_WIRE_FUNC(wch_rvswd, PROBEX_WCH_SHARED_RAMFUNC)
 PROBER_FUNCTION_OPTIMIZE_O3
 static probex_status_t fgpio_rvswd_frame(const uint8_t *symbols, unsigned clocks, bool stop,
                                          const uint32_t *write_payload, wch_rvswd_capture_t *capture)

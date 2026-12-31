@@ -4,6 +4,7 @@
  */
 #include "cjtag_internal.h"
 #include "cjtag_scan.h"
+#include "scan_overlay.h"
 
 #include "hpm_csr_drv.h"
 #include "hpm_interrupt.h"
@@ -20,7 +21,7 @@ static uint32_t probex_board_cjtag_d25_shift_12mhz(uint32_t tdi, uint32_t bits, 
 static uint32_t probex_board_cjtag_d25_shift_15mhz(uint32_t tdi, uint32_t bits, uint32_t tms,
                                                    const volatile bool *drive_allowed);
 
-__attribute__((section(".fast.probex_ob_cjtag")))
+PROBEX_WIRE_FUNC(cjtag, PROBER_DEBUG_RAMFUNC)
 uint32_t probex_board_cjtag_d25_shift_scheduled(uint32_t tdi, uint32_t bits, uint32_t tms,
                                                 const volatile bool *drive_allowed, uint32_t period_cycles)
 {
@@ -85,7 +86,7 @@ uint32_t probex_board_cjtag_d25_shift_scheduled(uint32_t tdi, uint32_t bits, uin
 }
 
 #define PROBEX_OB_CJTAG_FIXED(suffix, low, high) \
-    __attribute__((section(".fast.probex_ob_cjtag"))) \
+    PROBEX_SCAN_RATE_OVERLAY(cjtag, low) __attribute__((noinline)) \
     uint32_t probex_board_cjtag_d25_shift_##suffix(uint32_t tdi, uint32_t bits, uint32_t tms, \
                                                    const volatile bool *drive_allowed) \
     { \
@@ -162,21 +163,20 @@ PROBEX_OB_CJTAG_FIXED(12mhz, 15, 15)
 PROBEX_OB_CJTAG_FIXED(15mhz, 12, 12)
 PROBEX_OB_CJTAG_FIXED(18mhz, 10, 10)
 PROBEX_OB_CJTAG_FIXED(20mhz, 9, 9)
-PROBEX_OB_CJTAG_FIXED(24mhz, 8, 7)
 PROBEX_OB_CJTAG_FIXED(25mhz, 7, 7)
 #undef PROBEX_OB_CJTAG_FIXED
 
 static const volatile bool *s_dmi_drive_allowed;
 static uint32_t s_dmi_period_cycles;
 
-__attribute__((section(".fast.probex_ob_cjtag")))
+PROBEX_WIRE_FUNC(cjtag, PROBER_DEBUG_RAMFUNC)
 static uint32_t cjtag_ob_dmi_shift_scheduled_cb(uint32_t tdi, uint32_t bits, uint32_t tms)
 {
     return probex_board_cjtag_d25_shift_scheduled(tdi, bits, tms, s_dmi_drive_allowed, s_dmi_period_cycles);
 }
 
 #define PROBEX_OB_CJTAG_DMI_CB(suffix) \
-    __attribute__((section(".fast.probex_ob_cjtag"))) \
+    PROBEX_WIRE_FUNC(cjtag, PROBER_DEBUG_RAMFUNC) \
     static uint32_t cjtag_ob_dmi_shift_##suffix##_cb(uint32_t tdi, uint32_t bits, uint32_t tms) \
     { \
         return probex_board_cjtag_d25_shift_##suffix(tdi, bits, tms, s_dmi_drive_allowed); \
@@ -186,11 +186,10 @@ PROBEX_OB_CJTAG_DMI_CB(12mhz)
 PROBEX_OB_CJTAG_DMI_CB(15mhz)
 PROBEX_OB_CJTAG_DMI_CB(18mhz)
 PROBEX_OB_CJTAG_DMI_CB(20mhz)
-PROBEX_OB_CJTAG_DMI_CB(24mhz)
 PROBEX_OB_CJTAG_DMI_CB(25mhz)
 #undef PROBEX_OB_CJTAG_DMI_CB
 
-__attribute__((section(".fast.probex_ob_cjtag")))
+PROBEX_WIRE_FUNC(cjtag, PROBER_DEBUG_RAMFUNC)
 uint64_t probex_board_cjtag_d25_dmi_scheduled(uint32_t low, uint32_t high, uint32_t idle,
                                               const volatile bool *drive_allowed, uint32_t period_cycles)
 {
@@ -206,7 +205,7 @@ uint64_t probex_board_cjtag_d25_dmi_scheduled(uint32_t low, uint32_t high, uint3
 }
 
 #define PROBEX_OB_CJTAG_DMI(suffix) \
-    __attribute__((section(".fast.probex_ob_cjtag"))) \
+    PROBEX_WIRE_FUNC(cjtag, PROBER_DEBUG_RAMFUNC) \
     uint64_t probex_board_cjtag_d25_dmi_##suffix(uint32_t low, uint32_t high, uint32_t idle, \
                                                  const volatile bool *drive_allowed) \
     { \
@@ -216,6 +215,5 @@ uint64_t probex_board_cjtag_d25_dmi_scheduled(uint32_t low, uint32_t high, uint3
 
 PROBEX_OB_CJTAG_DMI(18mhz)
 PROBEX_OB_CJTAG_DMI(20mhz)
-PROBEX_OB_CJTAG_DMI(24mhz)
 PROBEX_OB_CJTAG_DMI(25mhz)
 #undef PROBEX_OB_CJTAG_DMI

@@ -8,8 +8,8 @@
  * @details The timer adapter uses channel 0 of GPTMR1 on HPM53xx EVKs
  * and GPTMR0 elsewhere. It runs at the highest
  * PLIC priority to post an event. Foreground code executes the DMI scans and
- * takes completed frames. Qualified single-word FGPIO streams on both HPM53xx EVKs
- * and ProbeX OB execute the due scan in the timer ISR and deliver the buffered
+ * takes completed frames. Qualified single-word FGPIO streams on all HPM boards
+ * execute the due scan in the timer ISR and deliver the buffered
  * frames from foreground.
  * Capture stops when a full period is missed or all sample slots are occupied.
  * @see probex_paced_stream_t
@@ -45,7 +45,7 @@ bool probex_hpm_paced_jtag_voltage_safe(void);
 bool jtag_sample_slice_begin(const debug_transport_dmi_stream_t *stream, uint32_t *irq, bool paced);
 uint32_t jtag_paced_capture(const debug_transport_dmi_stream_t *stream, dmi_kernel_t scan,
                            uint32_t address, uint8_t *records, uint32_t stride,
-                           uint16_t count, uint32_t idle, bool *late);
+                           uint16_t count, uint32_t idle, uint32_t period_cycles, bool *late);
 probex_status_t jtag_paced_stream_start(const debug_transport_dmi_stream_t *stream, dmi_kernel_t scan,
                                        uint32_t idle, uint32_t address, uint32_t period_us,
                                        uint32_t total, uint16_t frame);

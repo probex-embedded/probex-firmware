@@ -164,7 +164,7 @@ HSLINK_CJTAG_NEXT_LOW(23, 22, 23, 8)
 #undef HSLINK_CJTAG_NEXT_LOW
 
 /* 1–6 MHz share the same waveform, with MCYCLE deadlines instead of padding. */
-static PROBER_DEBUG_RAMFUNC uint32_t shift_scheduled(uint32_t tdi, uint32_t count, uint32_t tms, uint32_t half_cycles)
+static PROBEX_WIRE_FUNC(cjtag, PROBER_DEBUG_RAMFUNC) uint32_t shift_scheduled(uint32_t tdi, uint32_t count, uint32_t tms, uint32_t half_cycles)
 {
     HSLINK_CJTAG_SHIFT(0, 0, 0, half_cycles, 0, HSLINK_CJTAG_SHIFT_REGS, "t4", "t5", "t6");
 }
@@ -230,7 +230,7 @@ uint32_t probex_board_cjtag_d25_shift_scheduled(uint32_t tdi, uint32_t bits, uin
 }
 
 /* The caller bounds the slice and owns its IRQ and voltage guards. */
-PROBER_DEBUG_RAMFUNC
+PROBEX_WIRE_FUNC(cjtag, PROBER_DEBUG_RAMFUNC)
 uint32_t hslink_cjtag_timed_bits_locked(uint32_t tdi, uint32_t tms, unsigned bits, unsigned period_cycles)
 {
     if (period_cycles <= HSLINK_CJTAG_1MHZ_PERIOD) {

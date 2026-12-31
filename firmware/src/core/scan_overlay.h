@@ -93,6 +93,13 @@ static inline bool scan_overlay_select(scan_overlay_t profile)
 #define PROBEX_SCAN_SHARED_RAMFUNC
 #endif
 
+/* Keep the original section on boards without a per-interface slot. */
+#ifdef PROBEX_WIRE_OVERLAY
+#define PROBEX_WIRE_FUNC(profile, fallback) __attribute__((section(".wire." #profile), noinline))
+#else
+#define PROBEX_WIRE_FUNC(profile, fallback) fallback
+#endif
+
 #define PROBEX_WCH_SCAN_OVERLAY(profile) PROBEX_SCAN_OVERLAY(profile)
 #define PROBEX_WCH_RATE_OVERLAY(profile, half) PROBEX_SCAN_RATE_OVERLAY(profile, half)
 

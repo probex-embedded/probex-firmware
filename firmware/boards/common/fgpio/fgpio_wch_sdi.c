@@ -21,7 +21,7 @@ static inline ATTR_ALWAYS_INLINE bool fgpio_sdi_active(void)
     return fgpio_wch_active(fgpio_debug_sdi);
 }
 
-static PROBEX_WCH_SCAN_OVERLAY(wch_sdi) bool fgpio_sdi_wait(uint32_t deadline)
+static PROBEX_WIRE_FUNC(wch_sdi, PROBEX_WCH_SCAN_OVERLAY(wch_sdi)) bool fgpio_sdi_wait(uint32_t deadline)
 {
     do {
         if (!fgpio_sdi_active()) {
@@ -47,7 +47,7 @@ static inline ATTR_ALWAYS_INLINE void sdi_tx_end(void)
     fgpio_sdi_release_line(true);
 }
 
-PROBEX_WCH_SCAN_OVERLAY(wch_sdi)
+PROBEX_WIRE_FUNC(wch_sdi, PROBEX_WCH_SCAN_OVERLAY(wch_sdi))
 PROBER_FUNCTION_OPTIMIZE_O3
 __attribute__((noinline, noclone))
 static probex_status_t fgpio_sdi_frame(uint64_t pulses, uint32_t *read_data, bool reset, unsigned header_slots)

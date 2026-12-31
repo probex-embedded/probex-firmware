@@ -42,7 +42,7 @@ uint64_t fgpio_swd_rx_6(unsigned clocks, uint32_t clock_mask, volatile uint32_t 
 /* TX starts low with its first data bit preloaded. SWD RX leaves the
  * latest sample at bit 31 of the high word. */
 __attribute__((noinline, noclone))
-static PROBER_DEBUG_RAMFUNC bool fgpio_clocked_run(unsigned clocks, const uint8_t *mask, uint32_t *samples)
+static PROBEX_WIRE_FUNC(arm_swd, PROBER_DEBUG_RAMFUNC) bool fgpio_clocked_run(unsigned clocks, const uint8_t *mask, uint32_t *samples)
 {
     const bool park_high = false;
     switch (g_fgpio_debug_ticks) {
@@ -90,7 +90,7 @@ void fgpio_swd_pack_tx(fgpio_swd_tx_mask_t *mask, unsigned clocks, uint32_t tx)
 
 
 __attribute__((noinline, noclone))
-static PROBER_DEBUG_RAMFUNC bool fgpio_swd_fast_phase(unsigned clocks, bool drive, uint32_t tx, uint32_t *capture, uint32_t *prefix)
+static PROBEX_WIRE_FUNC(arm_swd, PROBER_DEBUG_RAMFUNC) bool fgpio_swd_fast_phase(unsigned clocks, bool drive, uint32_t tx, uint32_t *capture, uint32_t *prefix)
 {
     union {
         fgpio_swd_tx_mask_t mask;
@@ -130,7 +130,7 @@ static PROBER_DEBUG_RAMFUNC bool fgpio_swd_fast_phase(unsigned clocks, bool driv
     return true;
 }
 
-PROBER_DEBUG_RAMFUNC
+PROBEX_WIRE_FUNC(arm_swd, PROBER_DEBUG_RAMFUNC)
 PROBER_FUNCTION_OPTIMIZE_O3
 __attribute__((noinline, noclone))
 static bool fgpio_swd_phase(unsigned clocks, bool drive, uint32_t tx, uint32_t *capture, uint32_t *prefix)

@@ -149,7 +149,7 @@ int main(void)
         assert(probex_load_le32(reply.body + 4) == link.generation && probex_load_le64(reply.body + 8) == 1);
         assert(probex_load_le32(reply.body + 16) == IDCODE && reply.body[20] == 5 && reply.body[21] == 1);
         for (unsigned manual = 0; manual < 2; ++manual) {
-            assert(handle_get_interface_info(manual ? &explicit : &empty, &reply, link) == PROBER_STATUS_OK);
+            assert(handle_get_interface_info(manual ? &explicit : &empty, &reply, link, sizeof(reply.body)) == PROBER_STATUS_OK);
             assert(reply.opcode == 1 && !reply.status && reply.body_length == 41);
             assert(reply.body[0] == 1 && reply.body[1] >= 32 && reply.body[2] == 1);
             assert(probex_load_le32(reply.body + 11) == IDCODE && probex_load_le32(reply.body + 15) == DTMCS);

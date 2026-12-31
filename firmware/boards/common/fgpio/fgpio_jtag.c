@@ -83,7 +83,7 @@ bool fgpio_jtag_clock_checked(const uint8_t *mask, uint32_t *samples, unsigned c
     return true;
 }
 
-static PROBER_DEBUG_RAMFUNC bool fgpio_jtag_execute_deadline(const uint8_t *cycles, uint8_t *tdo,
+static PROBEX_WIRE_FUNC(arm_jtag, PROBER_DEBUG_RAMFUNC) bool fgpio_jtag_execute_deadline(const uint8_t *cycles, uint8_t *tdo,
                                                             size_t count, fgpio_debug_owner_t owner)
 {
     const unsigned half = g_fgpio_debug_ticks;
@@ -290,22 +290,13 @@ static probex_status_t lite_paced_word_start(const debug_transport_dmi_stream_t 
                                            uint32_t address, uint32_t period_us, uint32_t total, uint16_t frame)
 {
     const debug_transport_status_t transport = debug_transport_get_status();
-    if (transport.type != DEBUG_TRANSPORT_JTAG_GPIO || period_us < 10U)
+    if (transport.type != DEBUG_TRANSPORT_JTAG_GPIO)
         return PROBER_STATUS_UNAVAILABLE;
     dmi_kernel_t scan;
     switch (transport.clock_hz) {
         case 25000000U: scan = lite_paced_dmi_25; break;
         case 30000000U: scan = lite_paced_dmi_30; break;
-        default: {
-            const uint32_t cycles_per_us = PROBER_BOARD_CPU_CLOCK_HZ / 1000000U;
-            const uint32_t wire_cycles = 2U * g_fgpio_lite_jtag_ticks * (46U + idle);
-            /* Allow one scan per deadline, with time for USB and ISR overhead. */
-            if (transport.clock_hz < 1000000U ||
-                period_us * cycles_per_us < 2U * wire_cycles + 10U * cycles_per_us)
-                return PROBER_STATUS_UNAVAILABLE;
-            scan = lite_paced_dmi_slow;
-            break;
-        }
+        default: scan = lite_paced_dmi_slow; break;
     }
     return jtag_paced_stream_start(stream, scan, idle, address, period_us, total, frame);
 }
@@ -356,7 +347,7 @@ void fgpio_lite_jtag_build_masks(lite_jtag_dmi_masks_t *masks, uint32_t low, uin
         masks->words[word] = 0U;
 }
 
-static PROBER_DEBUG_RAMFUNC PROBER_FUNCTION_OPTIMIZE_O3
+static PROBEX_WIRE_FUNC(arm_jtag, PROBER_DEBUG_RAMFUNC) PROBER_FUNCTION_OPTIMIZE_O3
 uint64_t fgpio_lite_jtag_dmi_scan(uint32_t low, uint32_t high, uint32_t idle, bool capture)
 {
     lite_jtag_dmi_masks_t masks;

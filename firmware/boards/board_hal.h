@@ -126,6 +126,11 @@ typedef struct {
     void (*stop)(void);
 } probex_paced_stream_t;
 
+#ifdef PROBEX_FGPIO_WORD_PLAN
+/** Minimum four-wire single-word period including DMI idle and service time. */
+uint32_t probex_board_word_min_us(uint32_t cpu_hz, uint32_t clock_hz, uint32_t idle);
+#endif
+
 /** Immutable board capabilities. Clock limits are in Hz and voltage limits in mV. */
 typedef struct probex_board_info {
     uint32_t cpu_clock_hz;

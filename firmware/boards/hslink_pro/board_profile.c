@@ -53,6 +53,7 @@ static const probex_board_info_t s_board_info = {
     .swd_burst_irq_safe = true,
     .finish_swd_memory = hslink_swd_finish_memory,
     .paced_jtag_word_batch = true,
+    .dmi_41_variable_idle = true,
     .paced_stream = &hslink_paced_stream,
     .hardware_version = hslink_hardware_version,
     .get_status_led_brightness = hslink_get_status_led_brightness,

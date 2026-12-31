@@ -449,7 +449,11 @@ static probex_status_t handle_cjtag_primitive(const tunnel_frame_t *request, tun
     return reply_status(reply, opcode, status);
 }
 
+/* Single-core FGPIO probes run command decoding in XIP before entering a wire
+ * kernel. Stream callbacks and the timer never dispatch these commands. */
+#ifndef PROBEX_SCAN_SHARED_XIP
 PROBER_DEBUG_RAMFUNC
+#endif
 probex_status_t tunnel_jtag_handle(probex_session_t *session, const tunnel_frame_t *request, tunnel_reply_t *reply)
 {
     const uint8_t opcode = request->opcode;

@@ -10,6 +10,7 @@ static probex_paced_sample_finish_t finish;
 static uint64_t address, bus_data, reads[64];
 static uint32_t config, pending, scans, nreads;
 static const bool disabled;
+static bool unbound;
 static const uint32_t generation = 1;
 
 uint32_t probex_pal_cycles_hz(void) { return 480000000; }
@@ -90,6 +91,8 @@ static uint64_t scan(uint32_t low, uint32_t high, uint32_t idle)
 probex_status_t riscv_dtm_dmi_pipeline_begin(riscv_dtm_dmi_pipeline_t *p)
 {
     *p = (riscv_dtm_dmi_pipeline_t){0};
+    if (unbound)
+        return PROBER_STATUS_OK;
     p->stream.backend.scan_data_packed = scan;
     p->stream.drive_generation_source = &generation;
     p->stream.drive_generation = generation;
@@ -248,5 +251,12 @@ int main(void)
     exercise(32, 4, 0x204d10, 16, 1, 18);
     exercise(64, 4, 0x204d10, 16, 1, 18);
     exercise(64, 8, 0xfffffff0U, 2, 1, 8);
+    /* A generic DMI pipeline can be valid without a fixed scanner. Do
+     * not arm a timer with null guard pointers or leave read-on-data set. */
+    unbound = true;
+    g_rd_debug.info.sbasize = 32;
+    nreads = 0;
+    assert(riscv_debug_paced_word_start(0x204d10, 100, 0, 16) == PROBER_STATUS_UNAVAILABLE);
+    assert(!(config & (SBCS_SBREADONDATA | SBCS_SBREADONADDR)) && !nreads);
     puts("Read-only paced SBA, address boundaries and scan counts passed");
 }

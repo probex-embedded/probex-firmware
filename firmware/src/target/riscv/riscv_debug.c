@@ -82,6 +82,17 @@ static probex_status_t start_fixed_words(uint32_t address, uint32_t period_us, u
 }
 #endif
 
+#ifdef PROBEX_FGPIO_WORD_PLAN
+uint16_t riscv_debug_word_min_us(uint32_t clock_hz)
+{
+    if (!dtm_fixed_dmi_scanner_eligible())
+        return 0U;
+    const uint32_t us = probex_board_word_min_us(probex_board_info()->cpu_clock_hz, clock_hz,
+                                                 dtm_dmi_additional_idle_cycles());
+    return us <= UINT16_MAX ? (uint16_t)us : 0U;
+}
+#endif
+
 probex_status_t riscv_debug_paced_word_start(uint64_t address, uint32_t period_us,
                                            uint32_t total, uint16_t frame)
 {
@@ -101,6 +112,10 @@ probex_status_t riscv_debug_paced_word_start(uint64_t address, uint32_t period_u
         status = rd_configure_sba(4U, true, false, true);
     if (status == PROBER_STATUS_OK)
         status = rd_pipeline_begin(&s_paced_pipeline);
+    /* A generic DMI pipeline may succeed without a bound fixed-width scanner.
+     * The timer handler requires a bound stream for its per-tick safety checks. */
+    if (status == PROBER_STATUS_OK && s_paced_pipeline.stream.drive_generation == 0U)
+        status = PROBER_STATUS_UNAVAILABLE;
     if (status == PROBER_STATUS_OK && transport.type == DEBUG_TRANSPORT_CJTAG_GPIO)
         cjtag_gpio_bind_continuous_scanner(&s_paced_pipeline.stream.backend, true);
     if (status == PROBER_STATUS_OK)

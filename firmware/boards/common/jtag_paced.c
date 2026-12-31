@@ -77,8 +77,6 @@ bool jtag_sample_slice_begin(const debug_transport_dmi_stream_t *stream, uint32_
 enum {
     jtag_paced_timer_channel = 0U,
     jtag_paced_timer_irq = GPTMR_CH_RLD_IRQ_MASK(jtag_paced_timer_channel),
-    jtag_paced_rate = 200000U,
-    jtag_paced_cycles = PROBER_BOARD_CPU_CLOCK_HZ / jtag_paced_rate,
     jtag_paced_record_size = 12U,
     jtag_paced_frame_max = PROBEX_PACED_SLOT_BYTES / jtag_paced_record_size,
     jtag_paced_overflow = 1U << 21U,
@@ -321,11 +319,7 @@ static inline ATTR_ALWAYS_INLINE void paced_complete_word(uint32_t point, uint64
 }
 
 
-#if defined(PROBER_BOARD_CJTAG_PACED_WORD_SCAN) || defined(PROBEX_LITE_FGPIO_PACED) || defined(PROBEX_OB_FGPIO_PACED)
 static PROBER_PACED_RAMFUNC __attribute__((noinline)) void paced_execute_tick(uint32_t entered)
-#else
-static inline ATTR_ALWAYS_INLINE void paced_execute_tick(uint32_t entered)
-#endif
 {
     if (s_jtag_paced.done)
         return;
@@ -531,7 +525,6 @@ void jtag_paced_poll(bool wait)
 static PROBER_DEBUG_RAMFUNC void paced_timer_event(void *ctx)
 {
     (void)ctx;
-#if defined(PROBEX_LITE_FGPIO_PACED) || defined(PROBEX_OB_FGPIO_PACED)
     if (s_jtag_paced.preempt) {
         const uint32_t entered = probex_pal_cycles32_now();
         if (s_jtag_paced.issued == 0U)
@@ -539,7 +532,6 @@ static PROBER_DEBUG_RAMFUNC void paced_timer_event(void *ctx)
         paced_execute_tick(entered);
         return;
     }
-#endif
     if (s_jtag_paced.timer_events == 0U) {
         s_jtag_paced.first_event_cycle = probex_pal_cycles32_now();
 #ifdef PROBER_BOARD_CJTAG_PACED_WORD_SCAN
@@ -550,14 +542,20 @@ static PROBER_DEBUG_RAMFUNC void paced_timer_event(void *ctx)
     ++s_jtag_paced.timer_events;
 }
 
-static bool jtag_paced_start(const debug_transport_dmi_stream_t *stream, dmi_kernel_t scan,
+static probex_status_t jtag_paced_start(const debug_transport_dmi_stream_t *stream, dmi_kernel_t scan,
                             uint32_t address, uint8_t *records, uint32_t stride,
                             uint32_t count, uint32_t idle, uint32_t period_us,
                             probex_paced_sample_set_t capture, probex_paced_sample_finish_t finish)
 {
+    const debug_transport_status_t transport = debug_transport_get_status();
+    const probex_word_plan_t plan = scan && !capture ?
+        probex_paced_word_plan(PROBER_BOARD_CPU_CLOCK_HZ, transport.clock_hz, idle, period_us) :
+        PROBEX_WORD_FALLBACK;
+    if (scan && plan == PROBEX_WORD_FALLBACK)
+        return PROBER_STATUS_UNAVAILABLE;
     uint32_t timer_ticks;
     if (!hpm_paced_timer_prepare(PACED_TIMER, period_us, &timer_ticks))
-        return false;
+        return PROBER_STATUS_IO_FAULT;
 
     const uint32_t irq = disable_global_irq(CSR_MSTATUS_MIE_MASK);
     s_jtag_paced.stream = stream;
@@ -576,46 +574,16 @@ static bool jtag_paced_start(const debug_transport_dmi_stream_t *stream, dmi_ker
     s_jtag_paced.handled_events = 0U;
     s_jtag_paced.period = (PROBER_BOARD_CPU_CLOCK_HZ / 1000000U) * period_us;
     s_jtag_paced.streaming = records == NULL;
-    const debug_transport_status_t transport = debug_transport_get_status();
-#if defined(PROBEX_LITE_FGPIO_PACED) || defined(PROBEX_OB_FGPIO_PACED)
-    const uint32_t word_cycles = (scan != NULL && transport.clock_hz != 0U) ?
-        (uint32_t)(((46U + idle) * (uint64_t)PROBER_BOARD_CPU_CLOCK_HZ +
-            transport.clock_hz - 1U) / transport.clock_hz) + 300U : 0U;
-#ifdef PROBEX_OB_FGPIO_PACED
-    s_jtag_paced.preempt = capture == NULL && scan != NULL &&
-        probex_paced_ob_word_preempt(transport.clock_hz, period_us, PROBER_BOARD_CPU_CLOCK_HZ, word_cycles);
-#else
-    s_jtag_paced.preempt = probex_paced_timer_tick(transport.clock_hz, period_us, 1U,
-        capture == NULL && scan != NULL, false, PROBER_BOARD_CPU_CLOCK_HZ, word_cycles) != 0U;
-#endif
-#else
-    s_jtag_paced.preempt = false;
-#endif
-    /* Bound the guard to one fast scan; multi-region and slow scans yield to IRQs. */
-    const uint32_t wire_clocks = (scan != NULL ? 1U : 3U) * (46U + idle);
-    const uint32_t guard_wire_us = scan != NULL ? 4U : 7U;
-    s_jtag_paced.guard_word = !s_jtag_paced.preempt && capture == NULL &&
-        wire_clocks * 1000000U <= transport.clock_hz * guard_wire_us;
+    s_jtag_paced.preempt = plan == PROBEX_WORD_TIMER;
+    s_jtag_paced.guard_word = plan == PROBEX_WORD_GUARDED ||
+        (!scan && !capture && 3U * (46U + idle) * 1000000U <= transport.clock_hz * 7U);
     const uint32_t half_period = s_jtag_paced.period / 2U;
     /* Keep the ISR's lead short enough to leave foreground service time
      * after the DMI frame and the timer vector's register restore. */
-    s_jtag_paced.lead = s_jtag_paced.preempt ? (PROBER_BOARD_CPU_CLOCK_HZ / 10000000U) * 14U :
+    s_jtag_paced.lead = s_jtag_paced.preempt ? (PROBER_BOARD_CPU_CLOCK_HZ / 20000000U) * 33U :
         paced_trace_lead(half_period < jtag_paced_max_lead_cycles ? half_period : jtag_paced_max_lead_cycles);
 #ifdef PROBEX_OB_FGPIO_PACED
-    const bool ob25 = transport.type == DEBUG_TRANSPORT_JTAG_GPIO && transport.clock_hz == 25000000U;
-    /* Cover USB interrupt masking without starving small-frame transfers.
-     * At 360 MHz, 1.6 us leaves 1224 cycles after the 5 us deadline. */
-    if (ob25 && s_jtag_paced.preempt)
-        s_jtag_paced.lead = (PROBER_BOARD_CPU_CLOCK_HZ / 10000000U) * 16U;
-    /* Reserve 1.65 us for timer entry during USB control traffic. At
-     * 360 MHz this leaves 1206 cycles for the scan and foreground I/O. */
-    else if (s_jtag_paced.preempt && transport.type == DEBUG_TRANSPORT_JTAG_GPIO &&
-             transport.clock_hz == 30000000U)
-        s_jtag_paced.lead = (PROBER_BOARD_CPU_CLOCK_HZ / 20000000U) * 33U;
-    /* A set can use the timer lead as its USB guard. Reserving both delays
-     * the consumer by a full period on almost every foreground step. */
-    s_jtag_paced.service_guard = ob25 && capture != NULL ? jtag_paced_ob_service_guard :
-        jtag_paced_ob_service_guard + s_jtag_paced.lead;
+    s_jtag_paced.service_guard = jtag_paced_ob_service_guard + (capture ? 0U : s_jtag_paced.lead);
 #endif
 #ifdef PROBER_BOARD_CJTAG_PACED_WORD_SCAN
     s_jtag_paced.cjtag_foreground_word = s_jtag_paced.streaming && scan == NULL && capture == NULL &&
@@ -624,7 +592,7 @@ static bool jtag_paced_start(const debug_transport_dmi_stream_t *stream, dmi_ker
         probex_hpm_sample_deadline = probex_pal_cycles32_now() + s_jtag_paced.period + s_jtag_paced.lead;
         if (!probex_hpm_cdc_service_start(period_us)) {
             restore_global_irq(irq);
-            return false;
+            return PROBER_STATUS_IO_FAULT;
         }
     }
 #endif
@@ -650,17 +618,18 @@ static bool jtag_paced_start(const debug_transport_dmi_stream_t *stream, dmi_ker
         hpm_paced_timer_start(PACED_TIMER, paced_timer_event, NULL);
     }
     restore_global_irq(irq);
-    return true;
+    return PROBER_STATUS_OK;
 }
 
 uint32_t jtag_paced_capture(const debug_transport_dmi_stream_t *stream, dmi_kernel_t scan,
                                   uint32_t address, uint8_t *records, uint32_t stride,
-                                  uint16_t count, uint32_t idle, bool *late)
+                                  uint16_t count, uint32_t idle, uint32_t period_cycles, bool *late)
 {
-    if (!jtag_paced_start(stream, scan, address, records, stride, count, idle, 5U, NULL, NULL))
+    const uint32_t us = period_cycles / (PROBER_BOARD_CPU_CLOCK_HZ / 1000000U);
+    if (jtag_paced_start(stream, scan, address, records, stride, count, idle, us, NULL, NULL) != PROBER_STATUS_OK)
         return 1U << 16U;
 
-    const uint32_t limit = probex_pal_cycles32_now() + (count + 32U) * jtag_paced_cycles;
+    const uint32_t limit = probex_pal_cycles32_now() + (count + 32U) * period_cycles;
     while (!s_jtag_paced.done) {
         jtag_paced_poll(false);
         const bool safe = probex_hpm_paced_jtag_voltage_safe();
@@ -695,10 +664,11 @@ static probex_status_t paced_start_stream(const debug_transport_dmi_stream_t *st
     s_paced_buffers.sent = 0U;
     paced_trace_start(period_us);
     probex_hpm_set_sampling_irq_active(true);
-    if (!jtag_paced_start(stream, scan, address, NULL, stride,
-                          total == 0U ? UINT32_MAX : total, idle, period_us, capture, finish)) {
+    const probex_status_t status = jtag_paced_start(stream, scan, address, NULL, stride,
+                          total == 0U ? UINT32_MAX : total, idle, period_us, capture, finish);
+    if (status != PROBER_STATUS_OK) {
         probex_hpm_set_sampling_irq_active(false);
-        return PROBER_STATUS_IO_FAULT;
+        return status;
     }
     s_paced_buffers.progress_at = probex_pal_cycles32_now();
     return PROBER_STATUS_OK;
@@ -708,8 +678,7 @@ probex_status_t jtag_paced_stream_start(const debug_transport_dmi_stream_t *stre
                                        uint32_t idle, uint32_t address, uint32_t period_us,
                                        uint32_t total, uint16_t frame)
 {
-    if (!scan || idle > 18U || frame < 3U || frame > jtag_paced_frame_max ||
-        period_us == 0U || period_us > 1000000U || total == 1U)
+    if (!scan || frame < 3U || frame > jtag_paced_frame_max || total == 1U)
         return PROBER_STATUS_UNAVAILABLE;
     return paced_start_stream(stream, scan, idle, address, period_us, total, frame,
                               jtag_paced_record_size, NULL, NULL);

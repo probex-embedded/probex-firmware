@@ -69,8 +69,16 @@ bool probex_paced_swd_packet_fits(unsigned period_us, unsigned total, unsigned f
 unsigned probex_paced_timer_tick(uint32_t clock_hz, unsigned period_us, unsigned words,
                                  bool bounded, bool extended_single_word, uint32_t cpu_hz, uint32_t word_cycles);
 
-/** Select interrupt-driven capture for one bounded OB four-wire JTAG scan. */
-bool probex_paced_ob_word_preempt(uint32_t clock_hz, unsigned period_us, uint32_t cpu_hz, uint32_t word_cycles);
+/** Four-wire FGPIO single-word plan. Other wire formats use their own timing. */
+typedef enum {
+    PROBEX_WORD_FALLBACK,
+    PROBEX_WORD_FOREGROUND,
+    PROBEX_WORD_GUARDED,
+    PROBEX_WORD_TIMER,
+} probex_word_plan_t;
+
+probex_word_plan_t probex_paced_word_plan(uint32_t cpu_hz, uint32_t clock_hz,
+                                          uint32_t idle, uint32_t period_us);
 
 /** Reset the slot queue with one slot already owned by the producer.
  * @param[out] slots Queue state.

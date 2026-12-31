@@ -43,6 +43,33 @@ static const struct {
 #undef SCAN_IMAGE
 };
 
+#ifdef PROBEX_WIRE_OVERLAY
+extern uint8_t __wire_start[];
+#ifdef PROBEX_OB_FGPIO_PACED
+#define WIRE_IMAGES(X) \
+    X(SCAN_OVERLAY_ARM_JTAG, wire_arm_jtag) \
+    X(SCAN_OVERLAY_CJTAG, wire_cjtag)
+#else
+#define WIRE_IMAGES(X) \
+    X(SCAN_OVERLAY_SWD, wire_arm_swd) \
+    X(SCAN_OVERLAY_ARM_JTAG, wire_arm_jtag) \
+    X(SCAN_OVERLAY_CJTAG, wire_cjtag) \
+    X(SCAN_OVERLAY_WCH_SDI, wire_wch_sdi) \
+    X(SCAN_OVERLAY_WCH_RVSWD, wire_wch_rvswd)
+#endif
+#define WIRE_IMAGE(profile, name) extern const uint8_t __load_start_##name[], __load_stop_##name[];
+WIRE_IMAGES(WIRE_IMAGE)
+#undef WIRE_IMAGE
+static const struct {
+    const uint8_t *start;
+    const uint8_t *stop;
+} wire_images[SCAN_OVERLAY_COUNT] = {
+#define WIRE_IMAGE(profile, name) [profile] = {__load_start_##name, __load_stop_##name},
+    WIRE_IMAGES(WIRE_IMAGE)
+#undef WIRE_IMAGE
+};
+#endif
+
 static void load_image(uint8_t *dst, const uint8_t *src, uintptr_t size)
 {
     probex_memcpy(dst, src, size);
@@ -102,6 +129,9 @@ bool scan_overlay_select_rate(scan_overlay_t profile, unsigned half)
     static scan_overlay_t loaded_profile = SCAN_OVERLAY_COUNT;
     static unsigned loaded_half;
 
+    if ((unsigned)profile >= SCAN_OVERLAY_COUNT)
+        return false;
+
 #ifdef PROBEX_COMPACT_ILM
     /* OScan1 at 5 and 6 MHz uses the resident deadline loop. */
     if (profile == SCAN_OVERLAY_CJTAG && (half == 30U || half == 36U))
@@ -118,17 +148,30 @@ bool scan_overlay_select_rate(scan_overlay_t profile, unsigned half)
 
         const uint8_t *const start = images[i].start;
         const uintptr_t size = (uintptr_t)images[i].stop - (uintptr_t)start;
+#ifdef PROBEX_WIRE_OVERLAY
+        /* Validate both images before replacing either. Half zero uses
+         * the generic loop and still needs the matching interface. */
+        const uint8_t *wire = wire_images[profile].start;
+        const uintptr_t end = (uintptr_t)wire_images[profile].stop;
+        if (!wire || end <= (uintptr_t)wire || (half && !size))
+            return false;
+#else
         if (size == 0U) {
             return half == 0U;
         }
-
+#endif
         /* Only the foreground starts sampling or loads an image. The
          * hardware flag also covers startup before stream registration. */
         if (probex_hpm_sampling_irq_active() || probex_stream_is_active()) {
             return false;
         }
 
-        load_image(__scan_overlay_start, start, size);
+#ifdef PROBEX_WIRE_OVERLAY
+        if (loaded_profile != profile)
+            load_image(__wire_start, wire, end - (uintptr_t)wire);
+#endif
+        if (size)
+            load_image(__scan_overlay_start, start, size);
         loaded_profile = profile;
         loaded_half = half;
         return true;

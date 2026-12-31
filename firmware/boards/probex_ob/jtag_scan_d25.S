@@ -4,7 +4,6 @@
  */
 #include "jtag_clocks.h"
 
-    .section .fast.probex_ob_scan,"ax",@progbits
     .option push
     .option norvc
     .option norelax
@@ -48,6 +47,7 @@
     .if lag\@ > 2
     .error "ProbeX OB capture supports at most two delayed periods"
     .endif
+    .section .scan_overlay.arm_jtag.\low,"ax",@progbits
     .balign 32
     .global probex_ob_jtag_\mhz
     .type probex_ob_jtag_\mhz, @function
@@ -211,6 +211,7 @@ probex_ob_jtag_\mhz:
     .macro jtag_fast_entry mhz, low, high, slots, capture
     .set period\@, \low + \high
     .set phase\@, \capture % period\@
+    .section .scan_overlay.arm_jtag.\low,"ax",@progbits
     .balign 32
     .global probex_ob_jtag_\mhz
     .type probex_ob_jtag_\mhz, @function

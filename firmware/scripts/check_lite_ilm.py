@@ -36,16 +36,23 @@ bases = {name: vma for name, (_, vma, _, _) in sections.items()}
 # independently of relocations originating in resident sections.
 resident = {name for _, name in functions['.fast']}
 required = set("""
-    vendor_in_callback vendor_out_callback jtag_fgpio_execute jtag_timed_bits
+    vendor_in_callback vendor_out_callback jtag_fgpio_execute
     hslink_timed_dmi jtag_dmi_data jtag_dmi_status jtag_dmi_burst
+    jtag_periodic_fixed_word jtag_periodic_batch
     jtag_paced_poll jtag_paced_stream_ready jtag_paced_stream_take
-    cjtag_dmi_scan_status cjtag_dmi_scan_data shift_scheduled
-    probex_board_cjtag_d25_shift_scheduled hslink_cjtag_timed_bits_locked
+    probex_board_cjtag_d25_shift_scheduled
     batch_word batch_check_status mem_ap_read_words mem_ap_write_words dap_word_checked
-    swd_wire_phase swd_scheduled hslink_swd_read_words_scheduled
-    hslink_swd_batch_read_ack hslink_swd_batch_read_data probex_swd_mem_ap_burst
-    fgpio_rvswd_clock_short_frame probex_wch_rvswd_run probex_wch_sdi_frame
+    hslink_swd_read_words_scheduled
+    hslink_swd_batch_read_ack hslink_swd_batch_read_data
+    probex_wch_rvswd_run probex_wch_sdi_frame
 """.split())
+for protocol, names in {
+    'arm_swd': {'probex_swd_mem_ap_burst', 'probex_swd_exchange'},
+    'cjtag': {'cjtag_dmi_scan_status', 'cjtag_dmi_scan_data'},
+}.items():
+    missing = names - {name for _, name in functions['.wire_' + protocol]}
+    if missing:
+        sys.exit(f"Missing {protocol} callbacks: {sorted(missing)}")
 if required - resident:
     sys.exit(f"Missing ILM callbacks: {sorted(required - resident)}")
 
@@ -109,7 +116,7 @@ def xip_references(data, resident_sections):
 elf = Path(sys.argv[2])
 data = elf.read_bytes()
 callers = {section: sorted(symbols) for section, symbols in functions.items()
-           if section in ('.vectors', '.fast') or section.startswith('.scan_')}
+           if section in ('.vectors', '.fast') or section.startswith(('.scan_', '.wire_'))}
 edges = set()
 for section, address, is_pointer, target in xip_references(data, callers):
     symbols = callers[section]
@@ -134,21 +141,26 @@ if edges - allowed:
     sys.exit(1)
 
 images = {s for s in functions if s.startswith('.scan_')}
-if len(images) != 28 or len({bases[s] for s in images}) != 1:
-    sys.exit("Expected 27 rate images and one SDI image sharing a slot")
+if len(images) != 27 or len({bases[s] for s in images}) != 1:
+    sys.exit("Expected 27 rate images sharing a slot")
 for section in images:
     for _, name in functions[section]:
         if name.startswith('hslink_'):
             mhz = int(re.search(r'_(\d+)', name)[1])
             protocol = 'swd' if name.startswith('hslink_swd_') else 'jtag'
             expected = f'.scan_arm_{protocol}_{(180 + mhz - 1) // mhz}'
-        elif name == 'fgpio_sdi_frame':
-            expected = '.scan_wch_sdi'
         else:
             prefix = 'cjtag' if name.startswith('shift_') else 'wch_rvswd'
             expected = f'.scan_{prefix}_{name.split("_")[-1]}'
         if section != expected:
             sys.exit(f"{name} in {section}, expected {expected}")
+
+wire = {s for s in functions if s.startswith('.wire_')}
+if len(wire) != 5 or len({bases[s] for s in wire}) != 1:
+    sys.exit("Expected five interface images sharing a slot")
+if min(bases[s] for s in wire) < max(bases[s] + sections[s][0] for s in images):
+    sys.exit("Interface slot overlaps the rate slot")
+images.update(wire)
 
 # Check the actual load bytes, including every rate image.
 binary = elf.with_suffix('.bin').read_bytes()

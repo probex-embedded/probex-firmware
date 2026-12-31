@@ -106,7 +106,7 @@ static inline __attribute__((always_inline)) void cjtag_raw_wait(uint32_t deadli
 
 /* Through 4 MHz, sample in the target-owned TDO slot. At 4 MHz the
  * delayed reader can catch the probe's nTDI drive at a packet boundary. */
-static PROBEX_SCAN_SHARED_RAMFUNC uint32_t cjtag_raw_deadline(uint32_t tx, uint32_t upper,
+static PROBEX_WIRE_FUNC(cjtag, PROBEX_SCAN_SHARED_RAMFUNC) uint32_t cjtag_raw_deadline(uint32_t tx, uint32_t upper,
                                                           unsigned count, uint32_t base,
                                                           uint32_t half)
 {
@@ -239,7 +239,7 @@ static inline __attribute__((always_inline)) void cjtag_raw_wait(uint32_t deadli
     }
 }
 
-static PROBEX_SCAN_SHARED_RAMFUNC uint32_t cjtag_raw_deadline(uint32_t tx, uint32_t upper,
+static PROBEX_WIRE_FUNC(cjtag, PROBEX_SCAN_SHARED_RAMFUNC) uint32_t cjtag_raw_deadline(uint32_t tx, uint32_t upper,
                                                           unsigned count, uint32_t base,
                                                           uint32_t half)
 {

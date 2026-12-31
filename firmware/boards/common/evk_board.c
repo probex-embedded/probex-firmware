@@ -48,6 +48,8 @@ static const probex_board_info_t s_board_info = {
     .arm_core_banked_reads = true,
     .swd_burst_irq_safe = true,
     .paced_word_stream_short = true,
+    /* Lite FGPIO appends the negotiated idle clocks after each 41-bit JTAG scan. */
+    .dmi_41_variable_idle = true,
     .paced_stream = &probex_lite_paced_stream,
 };
 
