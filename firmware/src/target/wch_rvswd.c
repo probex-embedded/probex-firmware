@@ -21,10 +21,17 @@
 
 static bool s_long_frame;
 static bool s_allow_pullup_ack;
+static bool s_allow_zero_ack;
+static bool s_saw_zero_ack;
 static bool s_release_read_early;
 #ifdef PROBEX_WCH_PACKED_RVSWD
 static bool s_x315;
 #endif
+
+static inline bool wch_chip_id_matches_zero_ack(uint32_t chip_id)
+{
+    return chip_id == 0x035e0631U; /* CH32X035F8U6 */
+}
 
 #if defined(PROBEX_WCH_PIO)
 static probex_status_t rvswd_phased_exchange(uint8_t address, uint16_t header, uint32_t write_data,
@@ -34,13 +41,13 @@ static probex_status_t rvswd_phased_exchange(uint8_t address, uint16_t header, u
     return probex_wch_rvswd_pio_short((uint8_t)header, write_data, s_release_read_early, capture);
 }
 #elif !defined(PROBEX_WCH_PACKED_RVSWD)
-static void put_wire_value(uint8_t *symbols, unsigned bits, uint32_t value)
+static PROBEX_SCAN_SHARED_RAMFUNC void put_wire_value(uint8_t *symbols, unsigned bits, uint32_t value)
 {
     while (bits != 0U)
         *symbols++ = (uint8_t)((value >> --bits) & 1U);
 }
 
-static probex_status_t rvswd_phased_exchange(uint8_t address, uint16_t header, uint32_t write_data,
+static PROBEX_SCAN_SHARED_RAMFUNC probex_status_t rvswd_phased_exchange(uint8_t address, uint16_t header, uint32_t write_data,
                                            bool write, wch_rvswd_capture_t *capture)
 {
     uint8_t symbols[WCH_RVSWD_FRAME_SLOTS];
@@ -83,22 +90,31 @@ static inline __attribute__((always_inline))
 probex_status_t rvswd_check_reply(uint8_t address, bool write, const wch_rvswd_capture_t *capture,
                                  uint32_t *read_data)
 {
-    /* X315 and V407 can leave the status slots high with a complete reply.
-     * Identify it from a parity-checked short CPBR response before using
-     * this trailer for any other transaction. Writes confirm emission. */
+    /* X315, V407, CH585M and CH572D can leave the status slots high with a
+     * complete reply; CH32X035F8U6 can drive 00 in the status slots while
+     * preserving even parity. Qualify each exception from a parity-checked
+     * CPBR or chip ID response before allowing it on other transactions. */
     const bool short_reply_probe = !s_long_frame && address == RVSWD_CPBR && !write &&
         wch_cpbr_matches_dual_mode(capture->payload);
+    const bool zero_ack_probe = !s_long_frame && address == 0x7fU && !write &&
+        wch_chip_id_matches_zero_ack(capture->payload);
+    const bool short_ack_zero = ((capture->tail >> 4U) & 3U) == 0U;
     if (!s_long_frame) {
 #ifdef PROBEX_WCH_PACKED_RVSWD
         /* Hardware checked the parity and ACK before allowing another
          * frame. The CPBR exception still requires the actual signature. */
         if (!s_allow_pullup_ack && !short_reply_probe && ((capture->tail >> 4U) & 3U) == 3U)
             return PROBER_STATUS_BUSY;
+        (void)zero_ack_probe;
 #else
-        const probex_status_t status =
-            wch_rvswd_short_status(capture, write, s_allow_pullup_ack || short_reply_probe);
-        if (status != PROBER_STATUS_OK)
+        const probex_status_t status = wch_rvswd_short_status_ex(
+            capture, write, s_allow_pullup_ack || short_reply_probe,
+            s_allow_zero_ack || zero_ack_probe);
+        if (status != PROBER_STATUS_OK) {
+            if (short_ack_zero)
+                s_saw_zero_ack = true;
             return status;
+        }
 #endif
     } else {
         const unsigned ack = (capture->tail >> 6U) & 3U;
@@ -108,6 +124,8 @@ probex_status_t rvswd_check_reply(uint8_t address, bool write, const wch_rvswd_c
     if (read_data != NULL) {
         if (short_reply_probe)
             s_allow_pullup_ack = true;
+        if (zero_ack_probe && short_ack_zero)
+            s_allow_zero_ack = true;
         *read_data = capture->payload;
     }
     return PROBER_STATUS_OK;
@@ -165,14 +183,26 @@ probex_status_t wch_rvswd_batch(uint8_t address, wch_rvswd_batch_t *batch)
         (batch->abstractcs && (address != 4U || !batch->poll_limit)) || batch->words > SIZE_MAX / 4U)
         return PROBER_STATUS_INVALID_ARGUMENT;
     batch->completed = batch->frames = 0;
-    /* CPBR can change the negotiated ACK policy. Keep its signature check. */
-    if (address == RVSWD_CPBR && batch->read) {
+    /* CPBR can change the negotiated ACK policy. Keep its signature check.
+     * Zero-ACK targets also run through the common checked exchange loop. */
+    if ((address == RVSWD_CPBR && batch->read) || s_allow_zero_ack) {
         for (; batch->completed < batch->words; ++batch->completed) {
-            uint32_t value;
+            uint32_t value = batch->write ? probex_load_le32(batch->write + 4U * batch->completed) : 0U;
             ++batch->frames;
-            probex_status_t status = wch_rvswd_exchange(address, 0, &value);
+            probex_status_t status = wch_rvswd_exchange(address, value, batch->write ? NULL : &value);
             if (status != PROBER_STATUS_OK) return status;
-            probex_store_le32(batch->read + 4U * batch->completed, value);
+            if (batch->abstractcs) {
+                unsigned polls = batch->poll_limit;
+                do {
+                    if (!polls--) return PROBER_STATUS_TIMEOUT;
+                    ++batch->frames;
+                    status = wch_rvswd_exchange(WCH_RVSWD_DMI_ABSTRACTCS, 0U, batch->abstractcs);
+                    if (status != PROBER_STATUS_OK) return status;
+                } while (*batch->abstractcs & batch->busy_mask);
+                if (*batch->abstractcs & batch->error_mask) return PROBER_STATUS_OK;
+            }
+            if (batch->read)
+                probex_store_le32(batch->read + 4U * batch->completed, value);
         }
         return PROBER_STATUS_OK;
     }
@@ -189,7 +219,9 @@ bool wch_rvswd_data1_available(void)
 PROBEX_SCAN_SHARED_RAMFUNC
 probex_status_t wch_rvswd_data1_triple(uint32_t data[2], bool write, uint32_t *abstractcs)
 {
-    const probex_status_t fast = probex_wch_rvswd_data1_triple(data, write, s_allow_pullup_ack, abstractcs);
+    const probex_status_t fast = s_allow_zero_ack
+        ? PROBER_STATUS_UNAVAILABLE
+        : probex_wch_rvswd_data1_triple(data, write, s_allow_pullup_ack, abstractcs);
     if (fast != PROBER_STATUS_UNAVAILABLE || !abstractcs)
         return fast;
     for (unsigned i = 0U; i < 2U; ++i) {
@@ -204,6 +236,8 @@ probex_status_t wch_rvswd_data1_triple(uint32_t data[2], bool write, uint32_t *a
 static probex_status_t rvswd_attach(uint32_t clock_hz, bool long_frame, bool narrow_reply)
 {
     s_allow_pullup_ack = false;
+    s_allow_zero_ack = false;
+    s_saw_zero_ack = false;
 #ifdef PROBEX_WCH_PACKED_RVSWD
     s_x315 = false;
 #endif
@@ -218,16 +252,23 @@ static probex_status_t rvswd_attach(uint32_t clock_hz, bool long_frame, bool nar
             status = probex_wch_rvswd_run(NULL, 99U, false, NULL, NULL);
     }
 #endif
-    /* The unlock sequence advances even when the first response is BUSY.
-     * DMSTATUS then distinguishes a responding target from a pulled-up line. */
+    /* The unlock sequence advances even when the first response is BUSY,
+     * or when a zero-ACK short-frame target (CH32X035F8U6) drives 00.
+     * Parity-checked CPBR / 0x7F and DMSTATUS then distinguish a responding
+     * target from an unattached or shorted line. */
     if (status == PROBER_STATUS_OK)
         status = wch_rvswd_exchange(RVSWD_SHADOW, RVSWD_OUTPUT_ENABLE, NULL);
-    if (status == PROBER_STATUS_OK || status == PROBER_STATUS_BUSY)
+    if (status == PROBER_STATUS_OK || status == PROBER_STATUS_BUSY ||
+        (!long_frame && status == PROBER_STATUS_IO_FAULT && s_saw_zero_ack))
         status = wch_rvswd_exchange(RVSWD_CONFIG, RVSWD_OUTPUT_ENABLE, NULL);
-    if (status == PROBER_STATUS_OK || status == PROBER_STATUS_BUSY) {
+    if (status == PROBER_STATUS_OK || status == PROBER_STATUS_BUSY ||
+        (!long_frame && status == PROBER_STATUS_IO_FAULT && s_saw_zero_ack)) {
         uint32_t dmstatus;
-        if (!long_frame)
+        if (!long_frame) {
             (void)wch_rvswd_exchange(RVSWD_CPBR, 0U, &dmstatus);
+            if (!s_allow_pullup_ack && s_saw_zero_ack)
+                (void)wch_rvswd_exchange(0x7fU, 0U, &dmstatus);
+        }
         status = wch_rvswd_exchange(RVSWD_DMSTATUS, 0U, &dmstatus);
         if (status == PROBER_STATUS_BUSY || (status == PROBER_STATUS_OK &&
             ((dmstatus & 15U) != 2U || (narrow_reply && !s_allow_pullup_ack))))

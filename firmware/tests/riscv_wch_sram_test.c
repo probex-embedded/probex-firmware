@@ -9,7 +9,8 @@ static void check_map(uint32_t chip, uint32_t end)
     g_rd_debug.wch_sram_kib = wch_sram_kib(chip);
     assert(direct_dmi_sram_remaining(0x20000000U) == end - 0x20000000U);
     assert(direct_dmi_sram_range(0x20003ff8U, 4U));
-    assert(direct_dmi_sram_range(0x20008000U, 2048U));
+    if (end >= 0x2000a000U)
+        assert(direct_dmi_sram_range(0x20008000U, 2048U));
     assert(direct_dmi_sram_remaining(end - 3U) == 3U);
     assert(direct_dmi_sram_range(end - 8U, 2U));
     assert(!direct_dmi_sram_range(end - 8U, 3U));
@@ -24,7 +25,10 @@ int main(void)
 {
     check_map(0x31500010U, 0x20010000U);
     check_map(0x46700010U, 0x20032000U);
+    check_map(0x035e0631U, 0x20005000U);
     g_rd_debug.wch_sram_kib = wch_sram_kib(0x31500011U);
+    assert(!direct_dmi_sram_range(0x20000000U, 1U));
+    g_rd_debug.wch_sram_kib = wch_sram_kib(0x035e0632U);
     assert(!direct_dmi_sram_range(0x20000000U, 1U));
     assert(!wch_sram_kib(0U));
     return 0;

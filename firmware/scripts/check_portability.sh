@@ -604,6 +604,9 @@ gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-
 gcc -std=c11 -Wall -Wextra -Werror "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" \
     tests/riscv_wch_sram_test.c -o "${WORK}/riscv_wch_sram_test"
 "${WORK}/riscv_wch_sram_test"
+gcc -std=c11 -Wall -Wextra -Werror -DPROBEX_ENABLE_WCH=1 "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" \
+    src/target/wch_rvswd.c tests/riscv_wch_rvswd_test.c -o "${WORK}/riscv_wch_rvswd_test"
+"${WORK}/riscv_wch_rvswd_test"
 gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
     -DPROBEX_ENABLE_ARM=0 "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" -DPROBEX_ENABLE_WCH=1 -DPROBEX_WCH_RVSWD_BURST=1 \
     tests/riscv_rvswd_burst_test.c src/target/riscv/riscv_dtm_batch.c -o "${WORK}/riscv_rvswd_burst_test"

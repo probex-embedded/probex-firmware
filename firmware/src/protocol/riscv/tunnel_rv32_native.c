@@ -82,8 +82,8 @@ static bool chain_head(uint32_t control)
     return (type == 2U || type == 6U) && (control & (1U << 11)) != 0U;
 }
 
-/* These two revisions hardwire dmode low. Require a halted core's full
- * identity, and never infer data-trigger support from a writable CSR. */
+/* These verified WCH revisions hardwire dmode low. Require a halted core's
+ * full identity, and never infer data-trigger support from a writable CSR. */
 static bool wch_fixed_dmode(uint8_t kind)
 {
     uint32_t chip;
@@ -92,7 +92,11 @@ static bool wch_fixed_dmode(uint8_t kind)
     if (!debug_transport_is_direct_dmi(debug_transport_get_status().type) ||
         riscv_dtm_dmi_read(0x7FU, &chip, &response) != PROBER_STATUS_OK || response != 0U ||
         riscv_debug_read_register(0xF12U, 4U, &arch) != PROBER_STATUS_OK ||
-        riscv_debug_read_register(0xF13U, 4U, &impl) != PROBER_STATUS_OK || impl != 0xDC688003U)
+        riscv_debug_read_register(0xF13U, 4U, &impl) != PROBER_STATUS_OK)
+        return false;
+    if (impl == 0xDC688002U)
+        return chip == 0U && arch == 0xDC68D863U; /* CH572D: exec & data verified */
+    if (impl != 0xDC688003U)
         return false;
     return (chip == 0x46700010U && arch == 0xDC68D876U) ||
            (chip == 0x31500010U && arch == 0xDC68D866U && kind == RISCV_TRIGGER_KIND_EXECUTE);

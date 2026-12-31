@@ -167,17 +167,24 @@ probex_status_t probex_wch_rvswd_run(const uint8_t *symbols, unsigned clocks, bo
                                 const uint32_t *write_payload, wch_rvswd_capture_t *capture);
 #endif
 
-static inline probex_status_t wch_rvswd_short_status(const wch_rvswd_capture_t *capture,
-                                                     bool write, bool allow_pullup_ack)
+static inline probex_status_t wch_rvswd_short_status_ex(const wch_rvswd_capture_t *capture,
+                                                        bool write, bool allow_pullup_ack,
+                                                        bool allow_zero_ack)
 {
     const unsigned ack = (capture->tail >> 4U) & 3U;
     if (ack == 3U && !allow_pullup_ack)
         return PROBER_STATUS_BUSY;
-    if (ack != 1U && ack != 3U)
+    if (ack != 1U && ack != 3U && !(ack == 0U && allow_zero_ack))
         return PROBER_STATUS_IO_FAULT;
     if (!write && (capture->tail >> 7U) != (unsigned)__builtin_parity(capture->payload))
         return PROBER_STATUS_IO_FAULT;
     return PROBER_STATUS_OK;
+}
+
+static inline probex_status_t wch_rvswd_short_status(const wch_rvswd_capture_t *capture,
+                                                     bool write, bool allow_pullup_ack)
+{
+    return wch_rvswd_short_status_ex(capture, write, allow_pullup_ack, false);
 }
 
 #ifdef PROBEX_WCH_RVSWD_BURST
