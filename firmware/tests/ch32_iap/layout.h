@@ -5,5 +5,5 @@
 extern uint8_t flash[224 * 1024];
 #define APP_BASE ((uintptr_t)flash + 8192)
 #define META_BASE ((uintptr_t)flash + sizeof flash - PAGE_SIZE)
-#define APP_END (META_BASE - EXTRA)
+#define APP_END META_BASE
 #define APP_SIZE (APP_END - APP_BASE)

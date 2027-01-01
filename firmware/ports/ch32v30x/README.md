@@ -4,7 +4,7 @@
 
 This port brings the ProbeX V2.0 firmware core (`PROBEX_PORT=ch32v30x`, board `ch32v317`, `profile` ID `19`) and a self-hosted WCH-Link-compatible USB IAP bootloader to WCH **CH32V317**. It exposes WCH two-wire **RVSWD** (100 / 500 kHz and 1 / 2 / 3 / 4 / 6 / 8 / 10 MHz) and a **USART2 CDC ACM** DMA bridge over USB High Speed (HS only, 512 B bulk packets, `2,040 B` max ProbeX wire payload). Arm, 4-wire JTAG, cJTAG, `nRESET`, VTref sensing, and status LEDs are disabled.
 
-The 8 KiB LZ4 HC SRAM bootloader was verified on commit `671669e` (earlier split-Flash bench measurements on `6549c37`) with repository version `0.7.1`, WCH GCC 15.2, and CherryUSB `570d2b5f`.
+The 8 KiB LZ4 HC SRAM bootloader was verified on commit `671669e` (earlier split-Flash bench measurements on `6549c37`) with repository version `0.7.1`, WCH GCC 15.2, `openwch/ch32v307`, and mainline `cherry-embedded/CherryUSB` `v1.6.1` (`c9625ffa`, last mainline release carrying `port/ch32/ch32hs/usb_dc_usbhs.c`).
 
 ## Build
 
@@ -13,11 +13,18 @@ Run the commands below from `firmware/`. Required host tools: CMake, Ninja, Pyth
 ```sh
 export PATH="$HOME/DevTools/riscv32-wch-elf-gcc-15/bin:$PATH"
 tc=$PWD/ports/ch32v30x/toolchain.cmake
-cmake -S . -B build/ch32v317 -G Ninja -DPROBEX_PORT=ch32v30x -DCH32_BL_EXTRA_KIB=0 \
+# Bootloader + optional SRAM installer (standalone CMake project)
+cmake -S ports/ch32v30x/iap -B build/ch32v317-iap -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE="$tc" -DPython3_EXECUTABLE="$(which python3)" \
-  -DWCH_EXAM=/Volumes/aigo_1t/DevPkgs/wch/CH32V307EVT/EVT/EXAM \
-  -DPROBEX_CHERRYUSB_DIR=/Volumes/aigo_1t/Github/CherryDAP/CherryUSB
-cmake --build build/ch32v317 --target probex install_iap
+  -DCH32V307_SDK_DIR=/path/to/openwch-ch32v307 \
+  -DPROBEX_CHERRYUSB_DIR=/path/to/CherryUSB
+cmake --build build/ch32v317-iap --target iap install_iap
+# ProbeX application (standalone CMake project)
+cmake -S . -B build/ch32v317 -G Ninja -DPROBEX_PORT=ch32v30x \
+  -DCMAKE_TOOLCHAIN_FILE="$tc" -DPython3_EXECUTABLE="$(which python3)" \
+  -DCH32V307_SDK_DIR=/path/to/openwch-ch32v307 \
+  -DPROBEX_CHERRYUSB_DIR=/path/to/CherryUSB
+cmake --build build/ch32v317 --target probex
 cmake -S tests/ch32l103 -B build/ch32l103 -G Ninja -DCMAKE_TOOLCHAIN_FILE="$tc" \
   -DL103_EXAM=/Volumes/aigo_1t/DevPkgs/wch/CH32L103EVT/EVT/EXAM
 cmake --build build/ch32l103
@@ -26,7 +33,6 @@ sh tests/ch32_iap/run.sh
 
 Optional bench-only CMake flags:
 
-- `-DCH32_BL_EXTRA_KIB=4`: build the legacy split-Flash IAP layout instead of the default 8 KiB LZ4 HC SRAM boot image (`0`).
 - `-DCH32_TEST_SDI=ON`: expose unqualified WCH SDI rates (100/500 kHz, 1/2 MHz) for bench testing only (off by default).
 - `-DCH32_WIRE_TIMING=ON`: capture timed GPIO edges and fast payload cycle counts in SRAM.
 
@@ -51,9 +57,9 @@ Bench identities:
 
 ## Memory Layout and First Installation
 
-Clocking: 8 MHz HSE, 144 MHz application with HS only, 96 MHz IAP with FS with 4-byte aligned DMA buffers, using the unmodified WCH D8C startup file. Per `CH32FV2x_V3xRM` `OBR[9:7]` (`RAM_CODE_MOD`), the tested board reports `OBR=0x03fffd7c`, mode `010` (**224 KiB CODE / 96 KiB SRAM**). The 288 KiB size reported by flashing tools is not treated as executable CODE. On layout mismatch, firmware halts without modifying option bytes.
+Clocking: 8 MHz HSE, 144 MHz application (`ports/ch32v30x/startup.S`, `system.c`) with HS only, 96 MHz IAP (`ports/ch32v30x/iap/startup.S`, `iap/system.c`) with FS and 4-byte aligned DMA buffers. Per `CH32FV2x_V3xRM` `OBR[9:7]` (`RAM_CODE_MOD`), the tested board reports `OBR=0x03fffd7c`, mode `010` (**224 KiB CODE / 96 KiB SRAM**). The 288 KiB size reported by flashing tools is not treated as executable CODE. On layout mismatch, firmware halts without modifying option bytes.
 
-Default `CH32_BL_EXTRA_KIB=0` fits the entire bootloader into the first 8 KiB (`[0x08000000, 0x08002000)`). Note that an existing build directory may still cache `4` — pass `-DCH32_BL_EXTRA_KIB=0` explicitly when switching. Changing the partition layout requires reinstalling the bootloader via WCH-LinkE and then upgrading with an application built from the same directory.
+The bootloader fits entirely in the first 8 KiB (`[0x08000000, 0x08002000)`), leaving the full 212 KiB (`[0x08002000, 0x08037000)`) for the application and the last 4 KiB page (`0x08037000`) for boot metadata.
 
 In the 8 KiB build:
 
@@ -71,10 +77,10 @@ In the 8 KiB build:
 | BL SRAM (startup/vectors, text/rodata, data, BSS, min stack) | `0x20000000` | `480 + 7,764 + 44 + 5,232 + 4,096` / `32,768` | `15,152` |
 | App SRAM (data, BSS, min stack) | `0x20000000` | `140 + 43,396 + 12,288` / `98,304` | `42,480` |
 
-Stack figures are linker-reserved minimums (worst-case interrupt nesting was not measured). The optional SRAM installer (`install_iap.elf`, single RWX SRAM segment) marks metadata as `IAP_UPDATING`, erases/programs/verifies `iap.elf` pages in reverse order so the reset page is written last, and writes `0x317` to `install_status` on success. Use it only after confirming the upstream LinkE is connected to V317; never flatten and flash a split bootloader image over the application region.
+Stack figures are linker-reserved minimums (worst-case interrupt nesting was not measured). The optional SRAM installer (`install_iap.elf`, single RWX SRAM segment) marks metadata as `IAP_UPDATING`, erases/programs/verifies the 8 KiB `iap.elf` pages in reverse order so the reset page is written last, and writes `0x317` to `install_status` on success. Use it only after confirming the upstream LinkE is connected to V317.
 
 ```sh
-D=$PWD/build/ch32v317
+D=$PWD/build/ch32v317-iap
 addr=$(riscv32-wch-elf-nm "$D/install_iap.elf" | awk '$3=="install_status"{print $1}')
 cd "$HOME/DevTools/OpenOCD-wch/bin"
 test -n "$addr" && ./openocd -f wch-riscv.cfg -c "init; halt; reset halt; load_image $D/install_iap.elf; verify_image $D/install_iap.elf; resume 0x20000000; sleep 2500; halt; dump_image $D/status.bin 0x$addr 4; reset halt; resume; shutdown"

@@ -131,7 +131,5 @@ int main(void)
     roundtrip(4097);
     for (unsigned i = 0; i < 8192; i++)
         assert(flash[i] == 0xa5);
-    for (uintptr_t a = APP_END; a < META_BASE; a++)
-        assert(*(uint8_t *)a == 0xa5);
     puts("CH32 IAP boundary and interrupted write replay passed");
 }

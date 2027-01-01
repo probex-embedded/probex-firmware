@@ -23,10 +23,10 @@ int main(void)
     install_status = 2;
     if (!record(IAP_UPDATING, 0))
         goto done;
-    // Program the reset vector last. Never erase the gap between the segments.
+    // Program the reset vector last.
     for (unsigned i = 0; i < sizeof pages / sizeof *pages; i++) {
         uint32_t a = pages[i].addr;
-        if (a % PAGE_SIZE || !((a >= FLASH_BASE && a < APP_BASE) || (a >= APP_END && a < META_BASE)))
+        if (a % PAGE_SIZE || a < FLASH_BASE || a >= APP_BASE)
             goto done;
         install_status = a;
         FLASH_Unlock();

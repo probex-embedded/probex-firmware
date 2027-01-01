@@ -30,13 +30,15 @@ def check_reset(elf, objdump, library):
 
 
 def check(name, limit, version, objdump=None, library=None):
+    if limit != META:
+        raise ValueError("unexpected CH32 layout limit")
     app = name == "probex"
-    ranges = [(BASE, limit)] if app else [(BASE - 8192, BASE), (limit, META)]
+    lo, hi = (BASE, META) if app else (BASE - 8192, BASE)
     image = bytearray()
     pages = {}
     with open(name + ".elf", "rb") as f:
         elf = ELFFile(f)
-        if not app and limit == META:
+        if not app:
             check_reset(elf, objdump, library)
         if elf.header.e_entry != (BASE if app else 0):
             raise ValueError("wrong entry")
@@ -52,7 +54,7 @@ def check(name, limit, version, objdump=None, library=None):
                 raise ValueError("SRAM overflow")
             if not s["p_filesz"]:
                 continue
-            if not any(lo <= a and a + s["p_filesz"] <= hi for lo, hi in ranges):
+            if not (lo <= a and a + s["p_filesz"] <= hi):
                 raise ValueError("load outside partition")
             if app:
                 image.extend(bytes(a - BASE - len(image)))

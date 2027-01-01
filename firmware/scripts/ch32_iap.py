@@ -18,7 +18,7 @@ HEADER = struct.Struct("<BBHHBB")
 
 
 def manifest(data, limit, version):
-    if not BASE < limit <= META or limit % 4096 or not 68 <= len(data) <= limit - BASE:
+    if limit != META or not 68 <= len(data) <= limit - BASE:
         raise ValueError("invalid layout or image size")
     if data[0] != 0x6F or data[64:68] != struct.pack("<I", BASE):
         raise ValueError("expected bare D8C application")

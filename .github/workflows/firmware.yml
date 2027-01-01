@@ -445,9 +445,122 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  ch32v317:
+    name: Build CH32V317 Firmware and IAP
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out openwch/ch32v307 SDK
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: openwch/ch32v307
+          ref: 8b3699d9e4eafc3102e382b74266a1165a2bb584
+          path: .ch32v307
+          sparse-checkout: |
+            EVT/EXAM/SRC
+          persist-credentials: false
+
+      - name: Check out mainline CherryUSB v1.6.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: cherry-embedded/CherryUSB
+          ref: c9625ffa773ad10b8824d1b5361bca2ccc1f3d1e # v1.6.1 (last release with port/ch32/ch32hs)
+          path: .cherryusb
+          persist-credentials: false
+
+      - name: Install WCH RISC-V GCC 15.2 and host build dependencies
+        working-directory: ${{ runner.temp }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build liblz4-dev
+          python3 -m pip install pyelftools==0.32
+          curl -fsSL --retry 3 -o wch-gcc.tar.gz \
+            https://github.com/medtty/board_manager_files/releases/download/riscv-wch-gcc-15.2.0/riscv-wch-gcc-15.2.0-linux-x86_64.tar.gz
+          echo 'd58478f91c134edfb76d73cd82e9a7fff4c74dd9369c591e92567757f4a153cf  wch-gcc.tar.gz' | sha256sum -c -
+          mkdir wch-gcc
+          tar -xzf wch-gcc.tar.gz -C wch-gcc
+          gcc=$(find "$PWD/wch-gcc" -name riscv32-wch-elf-gcc -print -quit)
+          test -n "$gcc"
+          "$gcc" --version
+          echo "${gcc%/*}" >> "$GITHUB_PATH"
+
+      - name: Build and verify CH32V317 images and IAP replay tests
+        run: |
+          args=()
+          expected_version=$(<firmware/VERSION)
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            expected_version="${GITHUB_REF_NAME#v}"
+            args+=("-DPROBEX_VERSION=$expected_version")
+          fi
+          cmake -S firmware/ports/ch32v30x/iap -B build/ch32v317-iap -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/firmware/ports/ch32v30x/toolchain.cmake" \
+            -DPython3_EXECUTABLE="$(command -v python3)" \
+            -DCH32V307_SDK_DIR="$PWD/.ch32v307" \
+            -DPROBEX_CHERRYUSB_DIR="$PWD/.cherryusb" \
+            "${args[@]}"
+          cmake --build build/ch32v317-iap --target iap install_iap -j "$(nproc)"
+          cmake -S firmware -B build/ch32v317 -G Ninja \
+            -DPROBEX_PORT=ch32v30x \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/firmware/ports/ch32v30x/toolchain.cmake" \
+            -DPython3_EXECUTABLE="$(command -v python3)" \
+            -DCH32V307_SDK_DIR="$PWD/.ch32v307" \
+            -DPROBEX_CHERRYUSB_DIR="$PWD/.cherryusb" \
+            "${args[@]}"
+          cmake --build build/ch32v317 --target probex -j "$(nproc)"
+          PYTHONPATH=firmware/scripts python3 - "$expected_version" <<'PY'
+          from pathlib import Path
+          import sys
+          import ch32_iap
+
+          data, info = ch32_iap.load(Path("build/ch32v317/probex.bin"))
+          assert info["board"] == "ch32v317", info
+          assert info["profile"] == 19, info
+          assert info["version"] == sys.argv[1], info
+          print(f"CH32V317 manifest verified: {info['board']} {info['version']} ({len(data)} B)")
+          PY
+          sh firmware/tests/ch32_iap/run.sh
+
+          mkdir -p dist
+          cp build/ch32v317-iap/{iap.elf,iap.hex,install_iap.elf} dist/
+          cp build/ch32v317/{probex.bin,probex.json,probex.hex} dist/
+          cp LICENSE dist/LICENSE
+          cp .cherryusb/LICENSE dist/LICENSE-CherryUSB
+          cp firmware/ports/ch32v30x/{README.md,README.zh-CN.md} dist/
+          (cd dist && sha256sum probex.bin probex.json probex.hex iap.elf iap.hex install_iap.elf \
+            README.md README.zh-CN.md LICENSE LICENSE-CherryUSB | tee SHA256SUMS >> "$GITHUB_STEP_SUMMARY")
+          python3 -c '
+          import pathlib, zipfile
+          dist = pathlib.Path("dist")
+          members = [
+              "probex.bin", "probex.json", "probex.hex",
+              "iap.elf", "iap.hex", "install_iap.elf",
+              "README.md", "README.zh-CN.md", "LICENSE", "LICENSE-CherryUSB", "SHA256SUMS",
+          ]
+          with zipfile.ZipFile(dist / "ProbeX-CH32V317.zip", "w", zipfile.ZIP_DEFLATED) as zf:
+              for name in members:
+                  zf.write(dist / name, name)
+          '
+          (cd dist && sha256sum ProbeX-CH32V317.zip | tee ProbeX-CH32V317.zip.sha256 >> "$GITHUB_STEP_SUMMARY")
+
+      - name: Upload CH32V317 images and SHA-256
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ProbeX-CH32V317
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
   release:
     name: Publish GitHub Release
-    needs: [build, pico2, pico1, ag32, pa6]
+    needs: [build, pico2, pico1, ag32, pa6, ch32v317]
     if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created == true
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -474,11 +587,15 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --name ProbeX-AG32-ubuntu-24.04 --dir ag32
           (cd ag32 && sha256sum -c SHA256SUMS)
           cp ag32/ProbeX-AG32.{zip,zip.sha256} bundle/
+          gh run download "$GITHUB_RUN_ID" --name ProbeX-CH32V317 --dir ch32v317
+          (cd ch32v317 && sha256sum -c SHA256SUMS)
+          cp ch32v317/ProbeX-CH32V317.{zip,zip.sha256} bundle/
           cd bundle
           for file in ProbeX-MCU-Link-PA6.{uf2,zip}; do
             sha256sum "$file" | diff - "$file.sha256"
           done
           sha256sum ProbeX-AG32.zip | diff - ProbeX-AG32.zip.sha256
+          sha256sum ProbeX-CH32V317.zip | diff - ProbeX-CH32V317.zip.sha256
           sha256sum ProbeX-Pico2-RP2350.uf2 | diff - ProbeX-Pico2-RP2350.uf2.sha256
           sha256sum ProbeX-Pico1-RP2040.uf2 | diff - ProbeX-Pico1-RP2040.uf2.sha256
           sha256sum "$BUNDLE.zip" | diff - "$BUNDLE.zip.sha256"
@@ -486,6 +603,7 @@ jobs:
             --notes-file release-notes.md --title "ProbeX Firmware $GITHUB_REF_NAME" \
             ProbeX-MCU-Link-PA6.{uf2,uf2.sha256,zip,zip.sha256} \
             ProbeX-AG32.{zip,zip.sha256} \
+            ProbeX-CH32V317.{zip,zip.sha256} \
             "$BUNDLE.zip" "$BUNDLE.zip.sha256" \
             ProbeX-Pico2-RP2350.uf2 ProbeX-Pico2-RP2350.uf2.sha256 \
             ProbeX-Pico1-RP2040.uf2 ProbeX-Pico1-RP2040.uf2.sha256

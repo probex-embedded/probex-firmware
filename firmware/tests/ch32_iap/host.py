@@ -36,7 +36,7 @@ class Host(unittest.TestCase):
             self.assertNotEqual(dev.write.call_args.args[1], END)
 
     def test_manifest(self):
-        limit = META - 4096
+        limit = META
         image = bytearray(0x1E0)
         image[0] = 0x6F
         struct.pack_into("<I", image, 64, BASE)

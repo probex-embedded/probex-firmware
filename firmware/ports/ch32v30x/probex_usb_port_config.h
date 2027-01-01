@@ -30,15 +30,4 @@
 #define CONFIG_USB_PRINTF(...) ((void)0)
 #define CONFIG_USB_DBG_LEVEL 0
 
-// MS OS 2.0 function subset for interface zero (older CherryUSB headers).
-#define USB_MSOSV2_COMP_ID_FUNCTION_WINUSB_MULTI_DESCRIPTOR_LEN 28
-#define USB_MSOSV2_COMP_ID_SET_HEADER_DESCRIPTOR_INIT(n) 10, 0, 0, 0, 0, 0, 3, 6, (n), 0
-#define USB_MSOSV2_COMP_ID_FUNCTION_WINUSB_MULTI_DESCRIPTOR_INIT(i)                                          \
-    8, 0, 2, 0, (i), 0, 28, 0, 20, 0, 3, 0, 'W', 'I', 'N', 'U', 'S', 'B', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
-#define USB_BOS_HEADER_DESCRIPTOR_INIT(n, c) 5, 15, (n), 0, (c)
-#define USB_BOS_CAP_PLATFORM_WINUSB_DESCRIPTOR_LEN 28
-#define USB_BOS_CAP_PLATFORM_WINUSB_DESCRIPTOR_INIT(v, n)                                                    \
-    28, 16, 5, 0, 0xdf, 0x60, 0xdd, 0xd8, 0x89, 0x45, 0xc7, 0x4c, 0x9c, 0xd2, 0x65, 0x9d, 0x9e, 0x64, 0x8a,  \
-        0x9f, 0, 0, 3, 6, (n), 0, (v), 0
-
 #endif

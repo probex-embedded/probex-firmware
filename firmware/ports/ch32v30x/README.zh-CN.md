@@ -2,16 +2,23 @@
 
 [English](README.md)
 
-本次 8 KiB LZ4 HC SRAM 引导版基于提交 `671669e`（早期分段 Flash 实测基于 `6549c37`），仓库版本 0.7.1、WCH GCC 15.2、CherryUSB `570d2b5f`。以下命令在 `firmware` 目录运行。需要 CMake、Ninja、Python 3、pyelftools、pyusb、libusb 和 pyserial。8 KiB 版还需要主机端 `liblz4` 动态库（macOS 可用 `brew install lz4`，非标准路径可设置 `-DCH32_HOST_LZ4=/path/to/liblz4.dylib`）。
+本次 8 KiB LZ4 HC SRAM 引导版基于提交 `671669e`（早期分段 Flash 实测基于 `6549c37`），仓库版本 0.7.1、WCH GCC 15.2、`openwch/ch32v307` 与主线 `cherry-embedded/CherryUSB` `v1.6.1`（`c9625ffa`，最后包含 `port/ch32/ch32hs/usb_dc_usbhs.c` 的主线版本）。以下命令在 `firmware` 目录运行。需要 CMake、Ninja、Python 3、pyelftools、pyusb、libusb 和 pyserial。8 KiB 版还需要主机端 `liblz4` 动态库（macOS 可用 `brew install lz4`，非标准路径可设置 `-DCH32_HOST_LZ4=/path/to/liblz4.dylib`）。
 
 ```sh
 export PATH="$HOME/DevTools/riscv32-wch-elf-gcc-15/bin:$PATH"
 tc=$PWD/ports/ch32v30x/toolchain.cmake
-cmake -S . -B build/ch32v317 -G Ninja -DPROBEX_PORT=ch32v30x -DCH32_BL_EXTRA_KIB=0 \
+# Bootloader 与可选 SRAM 安装器（独立 CMake 工程）
+cmake -S ports/ch32v30x/iap -B build/ch32v317-iap -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE="$tc" -DPython3_EXECUTABLE="$(which python3)" \
-  -DWCH_EXAM=/Volumes/aigo_1t/DevPkgs/wch/CH32V307EVT/EVT/EXAM \
-  -DPROBEX_CHERRYUSB_DIR=/Volumes/aigo_1t/Github/CherryDAP/CherryUSB
-cmake --build build/ch32v317 --target probex install_iap
+  -DCH32V307_SDK_DIR=/path/to/openwch-ch32v307 \
+  -DPROBEX_CHERRYUSB_DIR=/path/to/CherryUSB
+cmake --build build/ch32v317-iap --target iap install_iap
+# ProbeX 应用（独立 CMake 工程）
+cmake -S . -B build/ch32v317 -G Ninja -DPROBEX_PORT=ch32v30x \
+  -DCMAKE_TOOLCHAIN_FILE="$tc" -DPython3_EXECUTABLE="$(which python3)" \
+  -DCH32V307_SDK_DIR=/path/to/openwch-ch32v307 \
+  -DPROBEX_CHERRYUSB_DIR=/path/to/CherryUSB
+cmake --build build/ch32v317 --target probex
 cmake -S tests/ch32l103 -B build/ch32l103 -G Ninja -DCMAKE_TOOLCHAIN_FILE="$tc" \
   -DL103_EXAM=/Volumes/aigo_1t/DevPkgs/wch/CH32L103EVT/EVT/EXAM
 cmake --build build/ch32l103
@@ -45,9 +52,9 @@ USART2 支持 1200 至 4000000 bps，DMA1 通道 6 循环接收、通道 7 分�
 
 ## 布局与首装
 
-8 MHz HSE，应用为 144 MHz、仅 USB HS，IAP 保持 96 MHz 和 USB FS，DMA 缓冲区按 4 字节对齐。D8C 使用 SDK 原始启动文件。按 CH32FV2x_V3xRM 的 OBR[9:7]，实测 0x03fffd7c，模式 010，CODE 224 KiB，SRAM 96 KiB。工具显示的 288 KiB 不作为可执行区上限。配置不符时停机，没有选项字节写入路径。
+8 MHz HSE，应用为 144 MHz、仅 USB HS（独立使用 `ports/ch32v30x/startup.S` 与 `system.c`），IAP 保持 96 MHz 和 USB FS（独立使用 `ports/ch32v30x/iap/startup.S` 与 `iap/system.c`），DMA 缓冲区按 4 字节对齐。按 CH32FV2x_V3xRM 的 OBR[9:7]，实测 0x03fffd7c，模式 010，CODE 224 KiB，SRAM 96 KiB。工具显示的 288 KiB 不作为可执行区上限。配置不符时停机，没有选项字节写入路径。
 
-默认 `CH32_BL_EXTRA_KIB=0`。旧构建目录可能缓存了 4，需显式指定 0。更改分区后须由 LinkE 重新首装，再用同目录的应用升级。设为 4 可构建原来的 Flash 分段版本。
+引导程序固定占用前 8 KiB（`[0x08000000, 0x08002000)`），应用独占中间 212 KiB（`[0x08002000, 0x08037000)`），末页 4 KiB（`0x08037000`）存放启动记录。
 
 8 KiB 版本的 `iap.elf` 从零地址别名启动，物理加载地址为 0x08000000。主机用 `scripts/ch32_lz4.py` 调用 `liblz4`（LZ4 HC 等级 12）将 8288 B 镜像压为单个裸块。无栈 C 入口直接解压至 0x20000000，使用已输出数据回拷，无需另分配字典。通过 SDK 屏蔽 USBHS 中断并执行 `fence.i`，再进入 `iap_ram.elf` 的 D8C 启动入口。向量、代码、常量和数据均在 SRAM，USB EP0 启用 `CONFIG_USBDEV_EP0_INDATA_NO_COPY` 直接使用对齐的描述符。构建后 `scripts/check_ch32_layout.py` 自动反汇编检查 `.reset` 段不含 `sp`/`gp`/`tp`/`ra` 且包含 `fence.i`，并对 LZ4 载荷做往返解压校验，同时生成 `generated/iap_pages.inc` 与 `probex.json` 清单。调试 BL 主体使用 `iap_ram.elf` 的符号。应用交接仍在机器模式下完成。
 
@@ -61,10 +68,10 @@ USART2 支持 1200 至 4000000 bps，DMA1 通道 6 循环接收、通道 7 分�
 
 LZ4 HC 版实板验证了前两页 Flash 回读、在 0x20000000 硬件断点处完整回读并比对 8288 B 解压镜像、两次完整 OTA 和一次未写入退出。下文其他历史测试针对旧分段版本。
 
-栈为链接保留值，未测最深中断嵌套。首装会将记录标为更新中，按 iap.elf 的物理页逆序写入并比较，最后写复位入口。安装器的单个 RWX 段全部位于 SRAM。仅在确认上游 LinkE 接 V317 时使用。禁止将分段 BL 展平后整片烧写。
+栈为链接保留值，未测最深中断嵌套。首装会将记录标为更新中，按 iap.elf 的物理页逆序写入并比较，最后写复位入口。安装器的单个 RWX 段全部位于 SRAM。仅在确认上游 LinkE 接 V317 时使用。
 
 ```sh
-D=$PWD/build/ch32v317
+D=$PWD/build/ch32v317-iap
 addr=$(riscv32-wch-elf-nm "$D/install_iap.elf" | awk '$3=="install_status"{print $1}')
 cd "$HOME/DevTools/OpenOCD-wch/bin"
 test -n "$addr" && ./openocd -f wch-riscv.cfg -c "init; halt; reset halt; load_image $D/install_iap.elf; verify_image $D/install_iap.elf; resume 0x20000000; sleep 2500; halt; dump_image $D/status.bin 0x$addr 4; reset halt; resume; shutdown"
