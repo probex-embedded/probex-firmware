@@ -1,6 +1,8 @@
 # CH32V317 探针与 IAP 实测记录
 
-本次使用提交 `6549c37`、仓库版本 0.7.1、WCH GCC 15.2、CherryUSB `570d2b5f`。以下命令在 firmware 目录运行。需要 CMake、Ninja、Python 3、pyelftools、pyusb、libusb 和 pyserial。8 KiB 版还需要主机端 liblz4 动态库（macOS 可用 `brew install lz4`，非标准路径可设置 `-DCH32_HOST_LZ4=/path/to/liblz4.dylib`）。
+[English](README.md)
+
+本次 8 KiB LZ4 HC SRAM 引导版基于提交 `671669e`（早期分段 Flash 实测基于 `6549c37`），仓库版本 0.7.1、WCH GCC 15.2、CherryUSB `570d2b5f`。以下命令在 `firmware` 目录运行。需要 CMake、Ninja、Python 3、pyelftools、pyusb、libusb 和 pyserial。8 KiB 版还需要主机端 `liblz4` 动态库（macOS 可用 `brew install lz4`，非标准路径可设置 `-DCH32_HOST_LZ4=/path/to/liblz4.dylib`）。
 
 ```sh
 export PATH="$HOME/DevTools/riscv32-wch-elf-gcc-15/bin:$PATH"
@@ -28,7 +30,7 @@ sh tests/ch32_iap/run.sh
 
 默认 `CH32_BL_EXTRA_KIB=0`。旧构建目录可能缓存了 4，需显式指定 0。更改分区后须由 LinkE 重新首装，再用同目录的应用升级。设为 4 可构建原来的 Flash 分段版本。
 
-8 KiB 版本的 `iap.elf` 从零地址别名启动，物理加载地址为 0x08000000。主机用 LZ4 HC 等级 12 将 8288 B 镜像压为单个裸块。无栈 C 入口直接解压至 0x20000000，使用已输出数据回拷，无需另分配字典。通过 SDK 屏蔽 USBHS 中断并执行 fence.i，再进入 `iap_ram.elf` 的 D8C 启动入口。向量、代码、常量和数据均在 SRAM，USB EP0 可直接使用对齐的描述符。调试 BL 主体使用 `iap_ram.elf` 的符号。应用交接仍在机器模式下完成。
+8 KiB 版本的 `iap.elf` 从零地址别名启动，物理加载地址为 0x08000000。主机用 `scripts/ch32_lz4.py` 调用 `liblz4`（LZ4 HC 等级 12）将 8288 B 镜像压为单个裸块。无栈 C 入口直接解压至 0x20000000，使用已输出数据回拷，无需另分配字典。通过 SDK 屏蔽 USBHS 中断并执行 `fence.i`，再进入 `iap_ram.elf` 的 D8C 启动入口。向量、代码、常量和数据均在 SRAM，USB EP0 启用 `CONFIG_USBDEV_EP0_INDATA_NO_COPY` 直接使用对齐的描述符。构建后 `scripts/check_ch32_layout.py` 自动反汇编检查 `.reset` 段不含 `sp`/`gp`/`tp`/`ra` 且包含 `fence.i`，并对 LZ4 载荷做往返解压校验，同时生成 `generated/iap_pages.inc` 与 `probex.json` 清单。调试 BL 主体使用 `iap_ram.elf` 的符号。应用交接仍在机器模式下完成。
 
 | 区域 | 物理起点 | 占用 / 预算（B） | 余量（B） |
 |---|---|---:|---:|
@@ -66,6 +68,6 @@ python3 tests/ch32v317_recovery.py --path 8.3.1 --image build/ch32v317/probex.bi
 
 - 0.7.1 → IAP → 测试版 0.7.2 → 重新首装及恢复 0.7.1。延迟 500 ms 读应答、只进不写、非法目的地、短帧、乱序、重复、错数据、提前结束、写满及超限均实测。流占用由主机 C 测试覆盖。0/4/8 KiB 扩展的分区和中断写入用模拟 Flash 回放，未做物理断电。原生 macOS 运行 portability 时需适配 Bash、Mach-O 和 timeout，本机适配后通过，跳过 ARM ELF。
 - RVSWD 按[线序参考](https://github.com/ch32-riscv-ug/wch-protocols/blob/main/protocols/link-to-target.ja.md#rvswd-signals)调试。CH32_WIRE_TIMING 开启后以 SysTick 记录 53 个周期的 GPIO 操作，100/500 kHz 实测约 100004/499550 Hz，低高相位中位值分别为 479/481、86/118 个时钟。未用示波器测引脚。并发时偶有 BUSY 或帧错误，仅对 ID 和 DMSTATUS 最多额外读两次，写操作和可能触发 autoexec 的读操作均不重试。
-- L103 ID 0x10310710，CPBR 0，运行 DMSTATUS 0x30c82。运行时只读 DMI，停核后读签名、计数器并保存、测试、恢复 SRAM。两档各重连两次，每轮 CDC 115200 8N1 并发回环 8192 B，无丢失或错序。覆盖 Vendor OUT 64/128/129/2048 B 与 IN 64 B 的 ZLP。
+- L103 ID 0x10310710，CPBR 0，运行 DMSTATUS 0x30c82。共享内核已为 CH32L103 登记 20 KiB SRAM 批量读写上限，并在其恢复时不置位 `resumeack`（`0x382` → `0xc82`）时兼容以运行态判定恢复。运行时只读 DMI，停核后读签名、计数器并保存、测试、恢复 SRAM。两档各重连两次，每轮 CDC 115200 8N1（USART2 支持 1200–1,000,000 bps、8 位数据、1/2 停止位、无/奇/偶校验，受 DTR 控制）并发回环 8192 B，无丢失或错序。覆盖 Vendor OUT 64/128/129/2048 B 与 IN 64 B 的 ZLP。
 - CH32L103DS0 §1.4.26 标明双线调试，参见 [WCH-Link 使用说明](https://img.wch.cn/uploads/file/20250122/1737510981191225.pdf#page=3)。PC2 设浮空输入，以 PC0 尝试单线 100/500 kHz、1/2 MHz 均未获有效响应。默认只公布 RVSWD。CH32_TEST_SDI 仅用于台架，单线读写、模式切换及并发测试待换支持单线的目标验证。
 - 最终实板在第 69 个 60 B 数据包后经 LinkE 复位。两段 BL 整页与首装回读一致，IAP 拒绝单发结束帧。从零重刷成功，复测四轮分别完成 419、398、1079、1087 对 ID/DMSTATUS 并发读取。测试仅使用复位，未隔离三路供电验证冷启动。

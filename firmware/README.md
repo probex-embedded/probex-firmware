@@ -8,7 +8,8 @@ Using a Raspberry Pi Pico 2? Start with the [installation and wiring guide](port
 Using a Raspberry Pi Pico 1 (RP2040)? Start with the [Pico 1 port guide](ports/rp2040/README.md) ([简体中文](ports/rp2040/README.zh-CN.md)).<br>
 Using an NXP MCU-Link Base PA6 (LPC55S69)? Start with the [PA6 dual-core guide](ports/lpc55s69/README.md) and [UF2 update guide](ports/lpc55s69/uf2/README.md).
 
-Using an AGM AG32 (`AG32VF303` / `AG32VF407` / `AG32VH407` L100, TCX 48-pin / 32-pin official boards)? Start with the [**AG32 Zero-SDK Quickstart (Pin Remap + CMSIS-DAP Flash)**](ports/ag32/QUICKSTART.md) ([简体中文](ports/ag32/QUICKSTART.zh-CN.md)), or see the [full AG32 port guide](ports/ag32/README.md).
+Using an AGM AG32 (`AG32VF303` / `AG32VF407` / `AG32VH407` L100, TCX 48-pin / 32-pin official boards)? Start with the [**AG32 Zero-SDK Quickstart (Pin Remap + CMSIS-DAP Flash)**](ports/ag32/QUICKSTART.md) ([简体中文](ports/ag32/QUICKSTART.zh-CN.md)), or see the [full AG32 port guide](ports/ag32/README.md).<br>
+Using a WCH CH32V317? Start with the [CH32V317 port and IAP guide](ports/ch32v30x/README.md) ([简体中文](ports/ch32v30x/README.zh-CN.md)).
 
 This guide covers wiring, features and installation for the HPM53xx reference port. Available tunnels vary by board. Discover them at connection time.
 
@@ -101,6 +102,7 @@ For USB timing diagnostics, build with `-DPROBEX_USB_STOP_TRACE=ON` (off by defa
 | [**MCU-Link Base PA6 (dual-core LPC55S69)**](ports/lpc55s69/README.md) | Arm SWD / JTAG, Arm SWO, RISC-V JTAG / cJTAG (OScan1), Raw JTAG | VTref level shifting, nRESET, UART, USB HS | J3 ISP, BIN / HEX / [UF2](ports/lpc55s69/uf2/README.md) (OScan1 tested offline) |
 | [**Raspberry Pi Pico 1 (RP2040)**](ports/rp2040/README.md) | Arm SWD / JTAG, RISC-V JTAG / cJTAG, WCH SDI (10 MHz) / RVSWD (25 MHz) | Fixed 3.3 V, nRESET, UART0, USB Full Speed | BOOTSEL, standalone UF2 |
 | [**AGM AG32 (`AG32VF303` / `VF407` / `VH407` L100, TCX 48/32-pin)**](ports/ag32/QUICKSTART.md) | Arm SWD / JTAG, RISC-V JTAG / cJTAG (OScan1, 4 MHz), WCH SDI / RVSWD | Fixed 3.3 V, nRESET, UART0, USB Full Speed, 8-pad legacy / **16-pad header crossbar + zero-SDK remap & DAP flash** + 0-LUT fallback | Single-file `.bin` (`L48` / `Q32` / `L100`, embedded FPGA bitstream) |
+| [**WCH CH32V317**](ports/ch32v30x/README.md) | WCH RVSWD (100 / 500 kHz; `PC0`/`PC2`) | Fixed 3.3 V, USART2 CDC (`PA2`/`PA3`), USB Full Speed (USBHS PHY in FS mode), no Arm / JTAG / cJTAG / nRESET | 8 KiB LZ4 HC SRAM IAP bootloader + `.bin` OTA (`0x08002000`) |
 
 **Pico 2 is the first ProbeX board with USB Full Speed.** At 30 MHz, two queued 4 KiB transfers to STM32F103ZET6 SRAM reached **1.069 MB/s read and 0.881 MB/s write** over SWD, including USB. JTAG reached **1.069 MB/s read and 0.880 MB/s write**.
 

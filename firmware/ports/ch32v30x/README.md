@@ -1,0 +1,107 @@
+# CH32V317 ProbeX Port and IAP Guide
+
+[简体中文](README.zh-CN.md)
+
+This port brings the ProbeX V2.0 firmware core (`PROBEX_PORT=ch32v30x`, board `ch32v317`, `profile` ID `19`) and a self-hosted WCH-Link-compatible USB IAP bootloader to WCH **CH32V317**. It exposes WCH two-wire **RVSWD** (100 / 500 kHz) and a **USART2 CDC ACM** bridge over USB Full Speed (via the on-chip USBHS controller in FS mode, 64 B packets, `2,040 B` max ProbeX wire payload). Arm, 4-wire JTAG, cJTAG, `nRESET`, VTref sensing, and status LEDs are disabled.
+
+The 8 KiB LZ4 HC SRAM bootloader was verified on commit `671669e` (earlier split-Flash bench measurements on `6549c37`) with repository version `0.7.1`, WCH GCC 15.2, and CherryUSB `570d2b5f`.
+
+## Build
+
+Run the commands below from `firmware/`. Required host tools: CMake, Ninja, Python 3, `pyelftools`, `pyusb`, `libusb`, and `pyserial`. The default 8 KiB LZ4 HC bootloader also requires host `liblz4` (on macOS: `brew install lz4`; pass `-DCH32_HOST_LZ4=/path/to/liblz4.dylib` for non-standard locations).
+
+```sh
+export PATH="$HOME/DevTools/riscv32-wch-elf-gcc-15/bin:$PATH"
+tc=$PWD/ports/ch32v30x/toolchain.cmake
+cmake -S . -B build/ch32v317 -G Ninja -DPROBEX_PORT=ch32v30x -DCH32_BL_EXTRA_KIB=0 \
+  -DCMAKE_TOOLCHAIN_FILE="$tc" -DPython3_EXECUTABLE="$(which python3)" \
+  -DWCH_EXAM=/Volumes/aigo_1t/DevPkgs/wch/CH32V307EVT/EVT/EXAM \
+  -DPROBEX_CHERRYUSB_DIR=/Volumes/aigo_1t/Github/CherryDAP/CherryUSB
+cmake --build build/ch32v317 --target probex install_iap
+cmake -S tests/ch32l103 -B build/ch32l103 -G Ninja -DCMAKE_TOOLCHAIN_FILE="$tc" \
+  -DL103_EXAM=/Volumes/aigo_1t/DevPkgs/wch/CH32L103EVT/EVT/EXAM
+cmake --build build/ch32l103
+sh tests/ch32_iap/run.sh
+```
+
+Optional bench-only CMake flags:
+
+- `-DCH32_BL_EXTRA_KIB=4`: build the legacy split-Flash IAP layout instead of the default 8 KiB LZ4 HC SRAM boot image (`0`).
+- `-DCH32_TEST_SDI=ON`: expose unqualified WCH SDI rates (100/500 kHz, 1/2 MHz) for bench testing only (off by default).
+- `-DCH32_WIRE_TIMING=ON`: capture 53 RVSWD SysTick edges per clock step in SRAM.
+
+## Wiring and USB Identities
+
+**Fixed 3.3 V logic only.** Power all boards independently and share a common `GND`.
+
+| Function | CH32V317 Pin | Connected To | Notes |
+|---|---|---|---|
+| Upstream debug / recovery | `PA13` (SWDIO), `PA14` (SWCLK) | Upstream WCH-LinkE RVSWD | Always kept enabled by BL and app |
+| Probe boot log | `PA9` (USART1 TX), `PA10` (RX) | Upstream WCH-LinkE RX / TX | 115200 8N1 boot/debug logs only |
+| Target WCH RVSWD | `PC0` (SWIO), `PC2` (SWCLK) | Target `PA13` (SWDIO), `PA14` (SWCLK) | High-Z when idle or released; no `nRESET` |
+| Target UART (CDC ACM) | `PA2` (USART2 TX), `PA3` (USART2 RX) | Target `PA10` (RX), `PA9` (TX) | 1200–1,000,000 bps, 8N1/8O1/8E1, 1/2 stop bits, DTR-gated |
+
+Bench identities:
+
+- **Upstream WCH-LinkE** RV 2.11: USB path `8.3.4`, `1a86:8010`, serial `86D78F060BB3`.
+- **CH32V317** (chip ID `0x3173b568`, USB path `8.3.1`):
+  - Application: `34b7:8003`, product `ProbeX CH32V317`, serial `PX317-DD7BC557`, `profile` `19`, CDC `/dev/cu.usbmodemPX317_DD7BC5572`.
+  - IAP bootloader: `34b7:8317` (experimental PID — confirm assignment before production), product `ProbeX CH32V317 IAP`, serial `PX317-IAP-<limit>` (e.g. `PX317-IAP-134438912`). Always re-check the physical USB path after changing ports.
+- **Downstream target CH32L103** (bench test firmware `build/ch32l103/l103.elf`): USB used for power only. Verify it is safe to overwrite the target before flashing. In test firmware v1, `signature` is at `0xa28`, `version` at `0xa24`, `scratch` at `0x20000000–0x200000ff`, and `counter` at `0x20000100`; the smoke test resolves symbols dynamically from the ELF.
+
+## Memory Layout and First Installation
+
+Clocking: 8 MHz HSE, 96 MHz SYSCLK, USBHS running in Full-Speed mode with 4-byte aligned DMA buffers, using the unmodified WCH D8C startup file. Per `CH32FV2x_V3xRM` `OBR[9:7]` (`RAM_CODE_MOD`), the tested board reports `OBR=0x03fffd7c`, mode `010` (**224 KiB CODE / 96 KiB SRAM**). The 288 KiB size reported by flashing tools is not treated as executable CODE. On layout mismatch, firmware halts without modifying option bytes.
+
+Default `CH32_BL_EXTRA_KIB=0` fits the entire bootloader into the first 8 KiB (`[0x08000000, 0x08002000)`). Note that an existing build directory may still cache `4` — pass `-DCH32_BL_EXTRA_KIB=0` explicitly when switching. Changing the partition layout requires reinstalling the bootloader via WCH-LinkE and then upgrading with an application built from the same directory.
+
+In the 8 KiB build:
+
+1. `iap_ram.elf` is linked in SRAM (`0x20000000`, 32 KiB) with `-Oz -flto -msave-restore` and `CONFIG_USBDEV_EP0_INDATA_NO_COPY` so USB EP0 serves aligned SRAM descriptors directly.
+2. `scripts/ch32_lz4.py` compresses `iap_ram.bin` (`8,288 B`) into a single raw LZ4 HC (level 12) block (`generated/iap_lz4.inc`).
+3. `iap.elf` links a stackless C entry (`ports/ch32v30x/iap/reset.c`) at alias `0x00000000` (physical `0x08000000`) that decompresses the payload directly to `0x20000000` (using already-written output for back-references, no separate dictionary), masks `USBHS_IRQn` with `fence.i`, and jumps to `0x20000000`.
+4. `scripts/check_ch32_layout.py` runs post-build to verify `.reset` uses none of `sp`/`gp`/`tp`/`ra` and emits `fence.i`, verifies an LZ4 decompression roundtrip against `iap_ram.bin`, checks Flash/SRAM partition bounds, and generates `generated/iap_pages.inc` and `probex.json`.
+5. Use `iap_ram.elf` symbols when debugging the IAP body. Application handoff still runs in machine mode inside `__wrap_SystemInit`.
+
+| Region | Physical Base | Used / Budget (B) | Free (B) |
+|---|---|---:|---:|
+| BL unpacker + LZ4 HC payload | `0x08000000` | `264 + 7,126` / `8,192` | `802` |
+| Application (incl. alignment & `.data` LMA) | `0x08002000` | `124,404` / `217,088` | `92,684` |
+| Boot metadata page (exclusive 4 KiB page) | `0x08037000` | `20` / `4,096` | `4,076` |
+| BL SRAM (startup/vectors, text/rodata, data, BSS, min stack) | `0x20000000` | `480 + 7,764 + 44 + 5,232 + 4,096` / `32,768` | `15,152` |
+| App SRAM (data, BSS, min stack) | `0x20000000` | `140 + 26,612 + 12,288` / `98,304` | `59,264` |
+
+Stack figures are linker-reserved minimums (worst-case interrupt nesting was not measured). The optional SRAM installer (`install_iap.elf`, single RWX SRAM segment) marks metadata as `IAP_UPDATING`, erases/programs/verifies `iap.elf` pages in reverse order so the reset page is written last, and writes `0x317` to `install_status` on success. Use it only after confirming the upstream LinkE is connected to V317; never flatten and flash a split bootloader image over the application region.
+
+```sh
+D=$PWD/build/ch32v317
+addr=$(riscv32-wch-elf-nm "$D/install_iap.elf" | awk '$3=="install_status"{print $1}')
+cd "$HOME/DevTools/OpenOCD-wch/bin"
+test -n "$addr" && ./openocd -f wch-riscv.cfg -c "init; halt; reset halt; load_image $D/install_iap.elf; verify_image $D/install_iap.elf; resume 0x20000000; sleep 2500; halt; dump_image $D/status.bin 0x$addr 4; reset halt; resume; shutdown"
+xxd "$D/status.bin"
+cd -
+```
+
+Expected `status.bin`: `17 03 00 00` (`0x00000317`). After reset, V317 enumerates in IAP mode. If an application cannot accept `Control 0x0A`, set a hardware breakpoint on `__wrap_SystemInit` via LinkE, write `0x3171a9` to `force_iap` after BSS clear, remove the breakpoint, and resume (no hardware boot button is assumed).
+
+## OTA Updates and Bench Verification
+
+```sh
+python3 scripts/ch32_iap.py --path 8.3.1 --image build/ch32v317/probex.bin
+python3 tests/ch32v317_smoke.py --path 8.3.1 build/ch32l103/l103.elf
+# Destructive recovery test fills the application region and restores the given image at the end
+python3 tests/ch32v317_recovery.py --path 8.3.1 --image build/ch32v317/probex.bin
+```
+
+Keep `probex.json` next to `probex.bin`. `scripts/ch32_iap.py` checks board identity, `profile` ID, version, layout limit, and SHA-256 before entering IAP via `Control 0x0A` (`destination=3`), then streams [LinkE-compatible IAP frames](https://github.com/ch32-riscv-ug/wch-protocols/blob/main/protocols/pc-to-link.ja.md#iap-frame) over Bulk EP `0x02`/`0x82` (`0x81` START, `0x80` WRITE, `0x82` VERIFY, `0x83` END) strictly to the selected USB physical path. The bootloader verifies every programmed byte and commits a CRC32 metadata record. Images are not cryptographically signed; flash only trusted builds.
+
+To return to an untouched, verified application without writing, pass `--exit` instead of `--image ...`; the host first queries the V317 vendor control request `0xC0 / 0x31` to confirm exit is allowed. On any transfer failure, restart from the START frame.
+
+### Measured Results
+
+- **8 KiB LZ4 HC SRAM BL (`671669e`)**: Verified first two Flash pages by readback, verified full `8,288 B` decompressed SRAM image at a hardware breakpoint on `0x20000000`, two full OTA cycles, and one untouched `--exit` roundtrip.
+- **OTA, recovery, and offline replay (`6549c37`)**: Verified `0.7.1` → IAP → test `0.7.2` → reinstall & restore `0.7.1`, 500 ms delayed reply read, untouched exit, invalid `ENTER_BOOTLOADER` destinations, short/out-of-order/duplicate/corrupted/premature-END frames, full-partition write, and overflow rejection. Active RISC-V stream `BUSY` rejection is covered by host C tests. `sh tests/ch32_iap/run.sh` replays 0 / 4 / 8 KiB boot extensions and interrupts every erase, 256 B write, and metadata word in simulated Flash (physical power-cut not tested). Native macOS portability checks passed after local Bash/Mach-O/timeout adaptation (skipping Arm ELF).
+- **RVSWD timing and CH32L103 bench validation**: Implemented per [RVSWD signal reference](https://github.com/ch32-riscv-ug/wch-protocols/blob/main/protocols/link-to-target.ja.md#rvswd-signals). With `CH32_WIRE_TIMING=ON`, SysTick edge capture across 53 cycles measured ~`100,004 Hz` and ~`499,550 Hz` (median low/high phases `479/481` and `86/118` cycles; not probed with an oscilloscope). Under concurrent UART load, occasional `BUSY`/frame errors on side-effect-free ID (`0x7F`) and `DMSTATUS` reads are retried up to twice (`PROBEX_WCH_RETRY_STATUS_READS`); writes and potentially autoexec reads are never retried.
+- **CH32L103 target (`0x10310710`)**: Shared core registers 20 KiB SRAM batching and accepts running state (`0x382` → `0xc82` without `resumeack`) on resume. Verified `CPBR=0`, running `DMSTATUS=0x30c82`, running DMI reads, halted signature/counter/SRAM save-test-restore (1-byte and 4-byte widths), two reconnects per clock step with concurrent 8,192 B CDC loopback at 115200 8N1 (zero loss or reordering), and Vendor OUT 64/128/129/2048 B + IN 64 B ZLP framing.
+- **WCH SDI status**: `CH32L103DS0` §1.4.26 specifies two-wire debug only (see [WCH-Link manual](https://img.wch.cn/uploads/file/20250122/1737510981191225.pdf#page=3)). With `PC2` floating, `PC0` single-wire probes at 100/500 kHz and 1/2 MHz received no valid response on L103. Only RVSWD is advertised by default; SDI read/write, mode switching, and concurrency remain to be validated on an SDI-capable target with `-DCH32_TEST_SDI=ON`.
+- **Interrupted OTA recovery**: Resetting V317 via LinkE after the 69th 60 B data packet left both BL segments identical to first install; IAP rejected a standalone END frame, re-flashed cleanly from scratch, and passed four follow-up concurrent test rounds (`419`, `398`, `1,079`, `1,087` ID/DMSTATUS pairs). Tested via reset only (cold power-cycle with isolated rails not tested).
