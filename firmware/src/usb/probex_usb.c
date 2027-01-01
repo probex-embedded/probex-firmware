@@ -24,7 +24,9 @@
 #include "usbd_cdc_acm.h"
 #include "usbd_core.h"
 
+#ifndef CDC_OUT_BUFFER_SIZE
 #define CDC_OUT_BUFFER_SIZE       512U
+#endif
 #define USB_EP_RETRY_INTERVAL_MS  1U
 #define USB_TX_WATCHDOG_MS        2000U
 #define VENDOR_OUT_ACTIVE_INVALID 0xFFU

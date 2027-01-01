@@ -9,6 +9,7 @@
 #if PROBEX_ENABLE_RISCV
 
 riscv_debug_context_t g_rd_debug;
+static bool s_resume_by_running;
 static uint32_t s_debug_discovery_epoch;
 static bool s_direct_data0_autoexec_verified;
 uint8_t g_rd_wch_data1_program_words;
@@ -460,6 +461,7 @@ PROBER_DEBUG_RAMFUNC
 void rd_invalidate_context(void)
 {
     ++s_debug_discovery_epoch;
+    s_resume_by_running = false;
     memset(&g_rd_debug, 0, sizeof(g_rd_debug));
     s_direct_data0_autoexec_verified = false;
     g_rd_wch_data1_program_words = 0U;
@@ -1146,8 +1148,11 @@ probex_status_t rd_refresh_dm_info(void)
     if (type == DEBUG_TRANSPORT_WCH_SDI || type == DEBUG_TRANSPORT_WCH_RVSWD) {
         uint32_t chip;
         uint8_t response;
-        if (riscv_dtm_dmi_read(0x7FU, &chip, &response) == PROBER_STATUS_OK && response == 0U)
+        if (riscv_dtm_dmi_read(0x7FU, &chip, &response) == PROBER_STATUS_OK && response == 0U) {
             g_rd_debug.wch_sram_kib = wch_sram_kib(chip);
+            /* CH32L103 transitions from 0x382 to 0xc82 without resumeack. */
+            s_resume_by_running = chip == 0x10310710U;
+        }
     }
     g_rd_debug.info.initialized = true;
     return PROBER_STATUS_OK;
@@ -1558,7 +1563,9 @@ static probex_status_t resume_selected(bool wait_for_halt, uint32_t *final_dmsta
         if (status != PROBER_STATUS_OK) {
             goto clear_request;
         }
-        if ((dmstatus & DMSTATUS_ANYRESUMEACK) != 0U) {
+        if ((dmstatus & DMSTATUS_ANYRESUMEACK) != 0U ||
+            (s_resume_by_running && !wait_for_halt && (dmstatus & DMSTATUS_ANYRUNNING) != 0U &&
+             (dmstatus & DMSTATUS_ANYHALTED) == 0U)) {
             resume_ack = true;
             break;
         }

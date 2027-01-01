@@ -116,6 +116,10 @@ static const uint8_t s_device_qualifier_descriptor[] = {
     USB_DEVICE_QUALIFIER_DESCRIPTOR_INIT(USB_2_0, 0xEF, 0x02, 0x01, 0x01),
 };
 
+#ifndef PROBEX_USB_HS_AVAILABLE
+#define PROBEX_USB_HS_AVAILABLE() true
+#endif
+
 #define UID_MAX_WORDS 4U
 #define SERIAL_HEX_DIGITS 8U
 static const char s_serial_prefix[] = PROBER_USB_SERIAL_PREFIX;
@@ -198,11 +202,13 @@ static const uint8_t *config_descriptor_callback(uint8_t speed)
 static const uint8_t *device_qualifier_descriptor_callback(uint8_t speed)
 {
     (void)speed;
-    return s_device_qualifier_descriptor;
+    return PROBEX_USB_HS_AVAILABLE() ? s_device_qualifier_descriptor : NULL;
 }
 
 static const uint8_t *other_speed_descriptor_callback(uint8_t speed)
 {
+    if (!PROBEX_USB_HS_AVAILABLE())
+        return NULL;
     return (speed == USB_SPEED_HIGH) ? SELECT_CONFIG(s_other_speed_descriptor_hs)
                                      : SELECT_CONFIG(s_other_speed_descriptor_fs);
 }

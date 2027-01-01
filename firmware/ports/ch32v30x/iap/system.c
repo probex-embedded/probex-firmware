@@ -1,0 +1,41 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
+/* Independent 96 MHz HSI system clock setup for the CH32V317 IAP bootloader. */
+#include "ch32v30x.h"
+
+uint32_t SystemCoreClock = 96000000U;
+
+void SystemInit(void)
+{
+    RCC->CTLR |= RCC_HSION;
+    RCC->CFGR0 &= 0xF0FF0000U;
+    while ((RCC->CFGR0 & RCC_SWS) != 0U) {
+    }
+    RCC->CTLR &= 0xFEF6FFFFU;
+    RCC->CTLR &= 0xFFFBFFFFU;
+    RCC->CFGR0 &= 0xFF00FFFFU;
+    RCC->CTLR &= 0xEBFFFFFFU;
+    RCC->INTR = 0x00FF0000U;
+    RCC->CFGR2 = 0x00000000U;
+
+    /* Bypass the HSI /2 divider and configure D8C PLL x12 -> 96 MHz SYSCLK. */
+    EXTEN->EXTEN_CTR |= EXTEN_PLL_HSI_PRE;
+    RCC->CFGR0 |= RCC_HPRE_DIV1 | RCC_PPRE2_DIV1 | RCC_PPRE1_DIV2;
+    RCC->CFGR0 &= ~(RCC_PLLSRC | RCC_PLLXTPRE | RCC_PLLMULL);
+    RCC->CFGR0 |= RCC_PLLSRC_HSI_Div2 | RCC_PLLMULL12_EXTEN;
+
+    RCC->CTLR |= RCC_PLLON;
+    while (!(RCC->CTLR & RCC_PLLRDY)) {
+    }
+
+    RCC->CFGR0 = (RCC->CFGR0 & ~RCC_SW) | RCC_SW_PLL;
+    while ((RCC->CFGR0 & RCC_SWS) != 0x08U) {
+    }
+    SystemCoreClock = 96000000U;
+}
+
+void SystemCoreClockUpdate(void)
+{
+    RCC_ClocksTypeDef clocks;
+    RCC_GetClocksFreq(&clocks);
+    SystemCoreClock = clocks.SYSCLK_Frequency;
+}

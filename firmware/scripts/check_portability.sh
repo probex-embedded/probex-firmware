@@ -633,4 +633,5 @@ if [[ -d "${CHERRYUSB_DIR}" ]]; then
         -o "${WORK}/arm_memap_dmi_test"
     "${WORK}/arm_memap_dmi_test"
 fi
+sh tests/ch32_iap/run.sh
 echo "Portability checks PASSED."

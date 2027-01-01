@@ -1,0 +1,40 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
+ENTRY(_start)
+MEMORY {
+ FLASH (rx) : ORIGIN = @app@, LENGTH = @meta@ - @app@
+ RAM (rwx) : ORIGIN = 0x20000000, LENGTH = @ram_kb@K
+}
+SECTIONS {
+ @init_section@
+ .text : AT(ADDR(.text)) {
+   KEEP(*(.text.handle_reset))
+   *wch.c.obj(.text*)
+   *cdc.c.obj(.text*)
+   *usb*.obj(.text*)
+   *pal.c.obj(.text*)
+   _ehot = .;
+   *(.text*)
+   *(.rodata* .srodata*)
+   . = ALIGN(4);
+ } > FLASH
+ .data : AT(LOADADDR(.text) + SIZEOF(.text)) {
+   _data_vma = .;
+   __global_pointer$ = . + 0x800;
+   *(.data* .sdata*)
+   . = ALIGN(4);
+   _edata = .;
+ } > RAM
+ ASSERT(LOADADDR(.data) + SIZEOF(.data) <= @meta@, "flash overflow")
+ @extra_asserts@
+ _image_size = LOADADDR(.data) + SIZEOF(.data) - @app@;
+ _image_size_inv = 0xffffffff - _image_size;
+ _data_lma = LOADADDR(.data);
+ .bss (NOLOAD) : {
+   _sbss = .;
+   *(.bss* .sbss* COMMON)
+   . = ALIGN(4);
+   _ebss = .;
+ } > RAM
+ _eusrstack = ORIGIN(RAM) + LENGTH(RAM);
+ ASSERT(_ebss <= _eusrstack - @min_stack@, "insufficient stack")
+}
