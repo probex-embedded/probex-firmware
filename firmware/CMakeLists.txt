@@ -574,6 +574,13 @@ if(PROBEX_BOARD STREQUAL "hslink_pro" OR PROBEX_BOARD STREQUAL "akalink_lite")
         target_compile_definitions(app PRIVATE PROBEX_DAP_ILM_SHARED=1 PROBEX_ENABLE_ARM_SWO=1
             PROBEX_JTAG_ACQUIRE_XIP=1)
         sdk_app_src(boards/akalink_lite/board_backend.c boards/akalink_lite/log_uart.c)
+        set(PROBEX_SWO_MAX_BAUD "10000000" CACHE STRING "Lite SWO maximum baud at the rated UART clock")
+        set_property(CACHE PROBEX_SWO_MAX_BAUD PROPERTY STRINGS 8000000 10000000)
+        if(NOT PROBEX_SWO_MAX_BAUD MATCHES "^(8000000|10000000)$" OR
+           (DEFINED PROBEX_SWO_UART_ROOT_MAX_HZ AND NOT PROBEX_SWO_UART_ROOT_MAX_HZ STREQUAL "80000000"))
+            message(FATAL_ERROR "Lite SWO supports 8M or 10M at the rated 80 MHz UART clock")
+        endif()
+        target_compile_definitions(app PRIVATE PROBEX_SWO_MAX_BAUD=${PROBEX_SWO_MAX_BAUD})
     else()
         # Pro also uses this driver for SPI. Lite uses it only for RX
         # setup and recovery. Its CDC TX path programs DMA directly.

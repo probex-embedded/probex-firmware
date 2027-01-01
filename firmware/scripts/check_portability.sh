@@ -516,8 +516,13 @@ gcc -std=c11 -Wall -Wextra -Werror "${CORE_INCS[@]}" -I "${FW_DIR}/ports/templat
 "${WORK}/swd_wire_sequence_test"
 swo_flags=(-std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections
     -DPROBEX_ENABLE_ARM=1 -DPROBEX_ENABLE_ARM_SWO=1 "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template")
-gcc "${swo_flags[@]}" tests/swo_rx_test.c -o "${WORK}/swo_rx_test"
-"${WORK}/swo_rx_test"
+gcc -std=c11 -O2 -Wall -Wextra -Werror -Itests/swo_clock_mock tests/swo_clock_test.c -o "${WORK}/swo_clock_test"
+"${WORK}/swo_clock_test"
+for rate in 8000000 10000000; do
+    echo "Testing Lite SWO profile: ${rate} baud"
+    gcc "${swo_flags[@]}" -DPROBEX_SWO_MAX_BAUD="${rate}" tests/swo_rx_test.c -o "${WORK}/swo_rx_test"
+    "${WORK}/swo_rx_test"
+done
 python3 -B tests/akalink_swo_hil_test.py -v
 
 # The host build needs only CherryUSB declarations and macros. Isolate
@@ -562,12 +567,14 @@ swo_host_functions ports/hpm/hpm_cdc_uart.c cdc_uart_bridge_reset cdc_uart_bridg
 swo_host_functions src/usb/probex_usb.c request_protocol_reset usbd_cdc_acm_set_dtr invalidate_usb_session \
     probex_usb_on_hw_bus_reset usb_event_handler probex_usb_is_configured \
     probex_usb_protocol_reset_pending probex_usb_take_protocol_reset_request > "${WORK}/swo_usb_events.inc"
-gcc "${swo_flags[@]}" -DPROBEX_USB_PORT_CONFIG_HEADER=\"probex_usb_port_config.h\" \
-    -DPROBEX_ENABLE_RISCV=0 -DPROBEX_ENABLE_CJTAG=0 -DPROBEX_ENABLE_WCH=0 -DPROBEX_USE_SCAN_OVERLAY=0 \
-    -I "${WORK}" tests/akalink_swo_bridge.c tests/akalink_swo_platform.c src/protocol/tunnel_control.c \
-    src/protocol/tunnel_frame.c src/core/probex_memory.c src/core/probex_stream.c \
-    src/usb/probex_vendor_tx_slots.c -o "${WORK}/akalink_swo_bridge"
-timeout -k 5s 20s python3 -B tests/akalink_swo_bridge_test.py "${WORK}/akalink_swo_bridge" --case all
+for rate in 8000000 10000000; do
+    gcc "${swo_flags[@]}" -DPROBEX_SWO_MAX_BAUD="$rate" -DPROBEX_USB_PORT_CONFIG_HEADER=\"probex_usb_port_config.h\" \
+        -DPROBEX_ENABLE_RISCV=0 -DPROBEX_ENABLE_CJTAG=0 -DPROBEX_ENABLE_WCH=0 -DPROBEX_USE_SCAN_OVERLAY=0 \
+        -I "${WORK}" tests/akalink_swo_bridge.c tests/akalink_swo_platform.c src/protocol/tunnel_control.c \
+        src/protocol/tunnel_frame.c src/core/probex_memory.c src/core/probex_stream.c \
+        src/usb/probex_vendor_tx_slots.c -o "${WORK}/akalink_swo_bridge"
+    timeout -k 5s 20s python3 -B tests/akalink_swo_bridge_test.py "${WORK}/akalink_swo_bridge" --case all --maximum "$rate"
+done
 gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
     -DPROBEX_ARM_MEM_PIPELINE=1 "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" tests/arm_dfp_batch_test.c src/target/arm_dap.c src/protocol/tunnel_arm_monitor.c \
     src/jtag/jtag_tap.c -o "${WORK}/arm_dfp_batch_test"
