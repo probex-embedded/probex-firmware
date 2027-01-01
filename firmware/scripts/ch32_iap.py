@@ -12,6 +12,7 @@ import time
 
 BASE = 0x08002000
 META = 0x08037000
+WCHLINKE_APP_END = 0x08020000
 WCHLINKE_META = 0x08037F00
 APP_VID, APP = 0x34B7, 0x8003
 IAP = 0x8317
@@ -24,9 +25,11 @@ HEADER = struct.Struct("<BBHHBB")
 BOARDS = {
     "ch32v317": dict(
         profile=19,
+        app_end=META,
         meta=META,
         sram_limit_kib=84,
         vec_off=64,
+        size_header=True,
         magic=None,
         product="ProbeX CH32V317",
         serial_prefix="PX317-",
@@ -38,9 +41,11 @@ BOARDS = {
     ),
     "wchlinke": dict(
         profile=20,
+        app_end=WCHLINKE_APP_END,
         meta=WCHLINKE_META,
         sram_limit_kib=26,
         vec_off=56,
+        size_header=False,
         magic=(0x50, struct.pack("<2I", 0x12345678, 0x39373533)),
         product="ProbeX WCH-LinkE",
         serial_prefix="PXWLE-",
@@ -57,11 +62,17 @@ def manifest(data, limit, version, board="ch32v317"):
     if board not in BOARDS:
         raise ValueError(f"unsupported board {board!r}")
     cfg = BOARDS[board]
-    if limit != cfg["meta"] or not 68 <= len(data) <= limit - BASE:
+    if limit != cfg["meta"] or not 68 <= len(data) <= cfg["app_end"] - BASE:
         raise ValueError("invalid layout or image size")
     vec_off = cfg["vec_off"]
-    if data[0] != 0x6F or data[vec_off : vec_off + 4] != struct.pack("<I", BASE):
+    if (struct.unpack_from("<I", data, 0)[0] & 0xFFF) != 0x06F or data[
+        vec_off : vec_off + 4
+    ] != struct.pack("<I", BASE):
         raise ValueError("expected bare D8C application")
+    if cfg["size_header"]:
+        expected_len, expected_inv = struct.unpack_from("<2I", data, 4)
+        if expected_len != len(data) or expected_inv != (~expected_len & 0xFFFFFFFF):
+            raise ValueError("embedded image size mismatch")
     if cfg["magic"] is not None:
         magic_off, magic_bytes = cfg["magic"]
         if data[magic_off : magic_off + len(magic_bytes)] != magic_bytes:

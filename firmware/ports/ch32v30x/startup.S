@@ -13,6 +13,10 @@ _start:
     .rept 13
     .word 0
     .endr
+#else
+    /* Linker-computed image length and bitwise complement for CH32V317 IAP validation. */
+    .word _image_size
+    .word _image_size_inv
 #endif
     .option pop
 

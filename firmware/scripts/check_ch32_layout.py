@@ -36,7 +36,7 @@ def check(name, limit, version, objdump=None, library=None, board="ch32v317"):
     if limit != cfg["meta"]:
         raise ValueError("unexpected CH32 layout limit")
     app = name == "probex"
-    lo, hi = (BASE, cfg["meta"]) if app else (BASE - 8192, BASE)
+    lo, hi = (BASE, cfg["app_end"]) if app else (BASE - 8192, BASE)
     sram_limit = cfg["sram_limit_kib"] if app else 28
     image = bytearray()
     pages = {}

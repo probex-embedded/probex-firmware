@@ -69,6 +69,11 @@ def test(path, image):
         check(one, True)
         check(packet, False)
         check(END, False)
+    # Short (1 B) and truncated (4096 B) verified transfers must fail END and stay in IAP.
+    for partial in (b"x", data[:4096]):
+        for packet in frames(partial):
+            check(packet, True)
+        check(END, False)
     # Fill the entire application with the supplied firmware and erased padding.
     capacity = info["limit"] - BASE
     for packet in frames(data.ljust(capacity, b"\xff")):

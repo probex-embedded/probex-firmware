@@ -10,6 +10,7 @@ bool record(enum state state, uint32_t length);
 bool request_iap(void);
 bool program_page(uint32_t offset, const uint32_t *data);
 bool matches(uint32_t offset, const uint8_t *bytes, uint32_t count);
+bool valid_application(uint32_t length);
 void cancel_transfer(void);
 enum result receive_frame(const uint8_t *frame, uint32_t len);
 bool restore_application(void);

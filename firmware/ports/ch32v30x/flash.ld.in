@@ -26,6 +26,8 @@ SECTIONS {
  } > RAM
  ASSERT(LOADADDR(.data) + SIZEOF(.data) <= @meta@, "flash overflow")
  @extra_asserts@
+ _image_size = LOADADDR(.data) + SIZEOF(.data) - @app@;
+ _image_size_inv = 0xffffffff - _image_size;
  _data_lma = LOADADDR(.data);
  .bss (NOLOAD) : {
    _sbss = .;

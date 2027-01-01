@@ -4,7 +4,17 @@
 import struct
 import unittest
 from unittest.mock import Mock
-from ch32_iap import BASE, META, WCHLINKE_META, START, END, manifest, frames, upgrade
+from ch32_iap import (
+    BASE,
+    META,
+    WCHLINKE_APP_END,
+    WCHLINKE_META,
+    START,
+    END,
+    manifest,
+    frames,
+    upgrade,
+)
 
 
 class Host(unittest.TestCase):
@@ -38,13 +48,18 @@ class Host(unittest.TestCase):
     def test_manifest(self):
         limit = META
         image = bytearray(0x1E0)
-        image[0] = 0x6F
+        struct.pack_into("<I", image, 0, 0x2000006F)
         struct.pack_into("<I", image, 64, BASE)
         image.extend(f"PX:ch32v317:19:{limit}:1.0.0\0".encode())
+        struct.pack_into("<2I", image, 4, len(image), ~len(image) & 0xFFFFFFFF)
         manifest(image, limit, "1.0.0")
+        bad_inv = bytearray(image)
+        struct.pack_into("<I", bad_inv, 8, 0)
         for bad in (
             b"",
             bytes(8192) + image,
+            bytes(image[:-1]),
+            bytes(bad_inv),
             image.replace(b"317", b"307"),
             image + bytes(limit - BASE),
         ):
@@ -55,8 +70,10 @@ class Host(unittest.TestCase):
 
     def test_wchlinke_manifest(self):
         limit = WCHLINKE_META
+        max_size = WCHLINKE_APP_END - BASE
+        self.assertEqual(max_size, 122880)
         image = bytearray(0x1E0)
-        image[0] = 0x6F
+        struct.pack_into("<I", image, 0, 0x2000006F)
         struct.pack_into("<I", image, 56, BASE)
         struct.pack_into("<2I", image, 0x50, 0x12345678, 0x39373533)
         image.extend(f"PX:wchlinke:20:{limit}:1.0.0\0".encode())
@@ -64,6 +81,10 @@ class Host(unittest.TestCase):
         self.assertEqual(info["board"], "wchlinke")
         self.assertEqual(info["profile"], 20)
         self.assertEqual(info["limit"], WCHLINKE_META)
+        self.assertEqual(info["meta"], WCHLINKE_META)
+        exact_max = bytes(image).ljust(max_size, b"\xff")
+        exact_info = manifest(exact_max, limit, "1.0.0", board="wchlinke")
+        self.assertEqual(exact_info["length"], 122880)
         no_magic = bytearray(image)
         struct.pack_into("<I", no_magic, 0x50, 0)
         for bad in (
@@ -71,6 +92,7 @@ class Host(unittest.TestCase):
             bytes(8192) + image,
             bytes(no_magic),
             image.replace(b"wchlinke", b"ch32v317"),
+            exact_max + b"\xff",
             image + bytes(limit - BASE),
         ):
             with self.assertRaises(ValueError):
