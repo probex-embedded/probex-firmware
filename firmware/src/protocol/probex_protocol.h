@@ -57,6 +57,7 @@ enum {
     PROBEX_BOOTLOADER_NONE = 0U,
     PROBEX_BOOTLOADER_ROM_ISP = 1U,
     PROBEX_BOOTLOADER_UF2 = 2U,
+    PROBEX_BOOTLOADER_WCH_IAP = 3U,
 };
 
 typedef uint8_t probex_voltage_preset_t;

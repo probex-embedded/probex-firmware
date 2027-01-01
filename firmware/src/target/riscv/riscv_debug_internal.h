@@ -163,6 +163,7 @@ extern riscv_debug_context_t g_rd_debug;
 static inline uint16_t wch_sram_kib(uint32_t chip)
 {
     switch (chip) {
+    case 0x10310710U: return 20U;  /* CH32L103 */
     case 0x31500010U: return 64U;  /* CH32X315 */
     case 0x46700010U: return 200U; /* CH32V407VET6 */
     case 0x035e0631U: return 20U;  /* CH32X035F8U6 */

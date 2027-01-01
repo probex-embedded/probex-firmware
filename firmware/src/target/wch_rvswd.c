@@ -149,7 +149,20 @@ probex_status_t wch_rvswd_exchange(uint8_t address, uint32_t write_data, uint32_
     if (status != PROBER_STATUS_OK)
         return status;
 
-    const probex_status_t reply = rvswd_check_reply(address, write, &capture, read_data);
+    probex_status_t reply = rvswd_check_reply(address, write, &capture, read_data);
+#ifdef PROBEX_WCH_RETRY_STATUS_READS
+    /* Only these two registers are side-effect free. DATA and PROGBUF
+     * reads can trigger autoexec. Never replay them or any write. */
+    if (!write && (address == RVSWD_DMSTATUS || address == 0x7fU)) {
+        for (unsigned i = 0; i < 2U &&
+             (reply == PROBER_STATUS_BUSY || reply == PROBER_STATUS_IO_FAULT); ++i) {
+            const probex_status_t retry = rvswd_phased_exchange(address, header, 0, false, &capture);
+            if (retry != PROBER_STATUS_OK)
+                return retry;
+            reply = rvswd_check_reply(address, false, &capture, read_data);
+        }
+    }
+#endif
 #ifdef PROBEX_WCH_PACKED_RVSWD
     if (address == 0x7fU && !write && reply == PROBER_STATUS_OK)
         s_x315 = *read_data == 0x31500010U;

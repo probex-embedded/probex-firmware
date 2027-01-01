@@ -292,7 +292,7 @@ stateDiagram-v2
 | `0x07` | `GET_SESSION_NONCE` | 空 | `nonce:u32`（4 B，可在 `HELLO` 前调用） |
 | `0x08` | `GET_USB_DIAGNOSTICS` | 空 | 11 个 `u32` 计数器（44 B，见 4.2 节） |
 | `0x09` | `RESET_SESSION` | 空 | 空（应答发完后重置会话，可在 `HELLO` 前调用） |
-| `0x0A` | `ENTER_BOOTLOADER` | 可选 `destination:u8`（空或 `1`=ROM ISP（akaLink 走 J101 UART，其余沿用 USB HID），`2`=板载 UF2 Bootloader） | 空（释放引脚，应答发完后复位；UF2 模式下若 RISC-V 流活动返回 `BUSY`；TCP 会话不支持） |
+| `0x0A` | `ENTER_BOOTLOADER` | 可选 `destination:u8`（空或 `1`=ROM ISP（akaLink 走 J101 UART，其余沿用 USB HID），`2`=板载 UF2 Bootloader，`3`=CH32V317 的 WCH-Link IAP） | 空（释放引脚，应答发完后复位；UF2 或 IAP 模式下若 RISC-V 流活动返回 `BUSY`；TCP 会话不支持） |
 | `0x0B` | `GET_FIRMWARE_INFO` | 空 | `format:u8(1), profile:u8, ver_len:u8, sha_len:u8, utc_len:u8` + ASCII 字符串 + 可选 `hw_major:u8, hw_minor:u8, hw_patch:u8` |
 | `0x0C` | `GET_CDC_STATS` | 空 | 11 个 `u32` 计数器（44 B，见 4.2 节） |
 | `0x0D` | `FAULT_RECORD` | `action:u8`（`0`=仅读，`1`=读后清除） | `present:u8`；当 `present=1` 时后接 `cause:u32, pc:u32, trap_value:u32`（13 B） |

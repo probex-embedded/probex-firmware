@@ -561,7 +561,8 @@ static probex_status_t handle_enter_bootloader(probex_session_t *session,
     if (status != PROBER_STATUS_OK) {
         return reply_status(reply, opcode, status);
     }
-    if (destination == PROBEX_BOOTLOADER_UF2 && tunnel_riscv_debug_any_stream_active()) {
+    if ((destination == PROBEX_BOOTLOADER_UF2 || destination == PROBEX_BOOTLOADER_WCH_IAP) &&
+        tunnel_riscv_debug_any_stream_active()) {
         return reply_status(reply, opcode, PROBER_STATUS_BUSY);
     }
 

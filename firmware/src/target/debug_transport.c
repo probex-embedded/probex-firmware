@@ -80,6 +80,7 @@ bool debug_transport_type_available(debug_transport_type_t type)
     case DEBUG_TRANSPORT_CJTAG_GPIO:
         return cjtag_gpio_is_available();
     case DEBUG_TRANSPORT_WCH_SDI:
+        return PROBEX_ENABLE_WCH && (WCH_SDI_MAX_CLOCK_HZ != 0U) && probex_board_info()->wch_transports_supported;
     case DEBUG_TRANSPORT_WCH_RVSWD:
         return PROBEX_ENABLE_WCH && probex_board_info()->wch_transports_supported;
     case DEBUG_TRANSPORT_ARM_MEMAP_DMI:

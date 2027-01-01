@@ -578,7 +578,11 @@ void arm_jtag_forget(void) {}
 bool arm_jtag_uses_protocol_v1(void) { return false; }
 void cdc_uart_bridge_reset(void) {}
 void cdc_uart_bridge_get_stats(cdc_uart_bridge_stats_t *s) { memset(s, 0, sizeof(*s)); }
-probex_status_t probex_board_bootloader_status(probex_bootloader_t d) { (void)d; return PROBER_STATUS_UNAVAILABLE; }
+static bool active_stream;
+probex_status_t probex_board_bootloader_status(probex_bootloader_t d)
+{
+    return d == PROBEX_BOOTLOADER_WCH_IAP ? PROBER_STATUS_OK : PROBER_STATUS_UNAVAILABLE;
+}
 bool probex_board_get_voltage_status(probex_board_voltage_status_t *v) { memset(v, 0, sizeof(*v)); return false; }
 probex_voltage_preset_t probex_board_get_voltage_preset(void) { return PROBEX_VOLTAGE_3V3; }
 probex_status_t probex_board_set_voltage_preset(probex_voltage_preset_t p, bool *r)
@@ -589,7 +593,7 @@ uint16_t tunnel_enum_body(uint8_t *b) { (void)b; return 0U; }
 uint32_t tunnel_parser_rx_copy_fallbacks(void) { return 0U; }
 bool tunnel_riscv_debug_stream_active(void) { return false; }
 bool tunnel_riscv_debug_paced_sample_active(void) { return false; }
-bool tunnel_riscv_debug_any_stream_active(void) { return false; }
+bool tunnel_riscv_debug_any_stream_active(void) { return active_stream; }
 void tunnel_riscv_debug_abort_stream(uint8_t s, uint8_t op) { (void)s; (void)op; }
 bool probex_stream_owns_debug_batch(void) { return false; }
 void probex_stream_reset(void) {}
@@ -1331,6 +1335,22 @@ int main(void)
 {
     printf("Running ARM_MEMAP_DMI offline unit tests...\n");
     test_enum_debug_transports();
+    {
+        probex_session_t session = { .hello_complete = true, .host_max_rx_body = 512U };
+        const uint8_t dest[] = { 3, 0 };
+        tunnel_frame_t req = { .tunnel_id = PROBER_TUNNEL_CONTROL, .opcode = 10, .body_length = 1, .body = dest };
+        tunnel_reply_t reply = {0};
+        active_stream = true;
+        assert(tunnel_control_handle(&session, &req, &reply) == PROBER_STATUS_BUSY);
+        assert(session.reboot_after_response == PROBEX_BOOTLOADER_NONE);
+        active_stream = false;
+        req.body_length = 2;
+        assert(tunnel_control_handle(&session, &req, &reply) == PROBER_STATUS_LENGTH_MISMATCH);
+        assert(session.reboot_after_response == PROBEX_BOOTLOADER_NONE);
+        req.body_length = 1;
+        assert(tunnel_control_handle(&session, &req, &reply) == PROBER_STATUS_OK);
+        assert(session.reboot_after_response == PROBEX_BOOTLOADER_WCH_IAP);
+    }
     test_tar_cache_and_generic_dpidr();
     test_sbadata0_burst();
     test_sbadata0_full_packet_burst();

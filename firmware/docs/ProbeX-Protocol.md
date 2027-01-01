@@ -292,7 +292,7 @@ Recommended discovery sequence: `HELLO` → `GET_FIRMWARE_INFO` → `ENUM_TUNNEL
 | `0x07` | `GET_SESSION_NONCE` | Empty | `nonce:u32` (4 B; allowed before `HELLO`) |
 | `0x08` | `GET_USB_DIAGNOSTICS` | Empty | 11 × `u32` counters (44 B, see Section 4.2) |
 | `0x09` | `RESET_SESSION` | Empty | Empty (resets session after reply; allowed before `HELLO`) |
-| `0x0A` | `ENTER_BOOTLOADER` | Optional `destination:u8` (empty or `1`=ROM ISP (J101 UART on akaLink, USB HID otherwise), `2`=UF2 Bootloader) | Empty (releases pins, reboots after reply; UF2 returns `BUSY` if RISC-V stream active; unsupported over TCP) |
+| `0x0A` | `ENTER_BOOTLOADER` | Optional `destination:u8` (empty or `1`=ROM ISP (J101 UART on akaLink, USB HID otherwise), `2`=UF2 Bootloader, `3`=WCH-Link IAP on CH32V317) | Empty (releases pins, reboots after reply; UF2 or IAP returns `BUSY` if RISC-V stream active; unsupported over TCP) |
 | `0x0B` | `GET_FIRMWARE_INFO` | Empty | `format:u8(1), profile:u8, ver_len:u8, sha_len:u8, utc_len:u8` + ASCII strings + optional `hw_major:u8, hw_minor:u8, hw_patch:u8` |
 | `0x0C` | `GET_CDC_STATS` | Empty | 11 × `u32` counters (44 B, see Section 4.2) |
 | `0x0D` | `FAULT_RECORD` | `action:u8` (`0`=read, `1`=read & clear) | `present:u8`; if `present=1`, followed by `cause:u32, pc:u32, trap_value:u32` (13 B) |

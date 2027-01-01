@@ -13,7 +13,18 @@
 /* Exact sub-MHz rates are advertised in bitmap bits 101–112. */
 #define WCH_SUB_MHZ_BITMAP_WORD3 0x0001ffe0U
 
-#if defined(PROBEX_WCH_PA6)
+#if defined(PROBEX_WCH_LOW_SPEED_GPIO)
+#define WCH_DEBUG_SUB_MHZ_BITMAP_WORD3 ((1U << 5U) | (1U << 11U))
+#ifdef PROBEX_WCH_TEST_SDI
+#define WCH_SDI_CLOCK_BITMAP 0x7U
+#define WCH_SDI_MAX_CLOCK_HZ 2000000U
+#else
+#define WCH_SDI_CLOCK_BITMAP 0U
+#define WCH_SDI_MAX_CLOCK_HZ 0U
+#endif
+#define WCH_RVSWD_CLOCK_BITMAP 0x1U
+#define WCH_RVSWD_MAX_CLOCK_HZ 500000U
+#elif defined(PROBEX_WCH_PA6)
 /* 100 MHz CTIMER0. SDI uses pulse widths, RVSWD uses two clock phases. */
 #define WCH_DEBUG_SUB_MHZ_BITMAP_WORD3 ((1U << 5U) | (1U << 11U))
 #define WCH_SDI_CLOCK_BITMAP (0x7U | (1U << 4U) | (1U << 5U) | (1U << 8U))
@@ -61,7 +72,7 @@ static inline bool wch_clock_supported(uint32_t hz)
 
 static inline bool wch_debug_sub_mhz_clock_supported(uint32_t hz)
 {
-#if defined(PROBEX_COMPACT_ILM) || defined(PROBEX_WCH_PA6)
+#if defined(PROBEX_COMPACT_ILM) || defined(PROBEX_WCH_PA6) || defined(PROBEX_WCH_LOW_SPEED_GPIO)
     return hz == 100000U || hz == 500000U;
 #else
     return hz < 1000000U && wch_clock_supported(hz);
@@ -70,6 +81,7 @@ static inline bool wch_debug_sub_mhz_clock_supported(uint32_t hz)
 
 static inline bool wch_sdi_clock_supported(uint32_t hz)
 {
+    if (!WCH_SDI_MAX_CLOCK_HZ) return false;
     if (hz < 1000000U)
         return wch_debug_sub_mhz_clock_supported(hz);
     return hz <= WCH_SDI_MAX_CLOCK_HZ && hz % 1000000U == 0U &&

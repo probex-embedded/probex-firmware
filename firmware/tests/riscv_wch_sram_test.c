@@ -23,6 +23,7 @@ static void check_map(uint32_t chip, uint32_t end)
 
 int main(void)
 {
+    check_map(0x10310710U, 0x20005000U);
     check_map(0x31500010U, 0x20010000U);
     check_map(0x46700010U, 0x20032000U);
     check_map(0x035e0631U, 0x20005000U);

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 cmake_minimum_required(VERSION 3.13)
 
-set(PROBEX_PORT "hpm" CACHE STRING "Target MCU port backend: hpm, rp2350, rp2040, lpc55s69, ag32, cortex_m7, or template")
+set(PROBEX_PORT "hpm" CACHE STRING "Target MCU port backend: hpm, rp2350, rp2040, lpc55s69, ag32, ch32v30x, cortex_m7, or template")
 set(APP_NAME probex)
 # Keep defaults out of the cache so an incremental build follows VERSION.
 # A version supplied by the release workflow still takes precedence.
@@ -23,6 +23,11 @@ endif()
 
 if(PROBEX_PORT STREQUAL "rp2040")
     include(ports/rp2040/pico1.cmake)
+    return()
+endif()
+
+if(PROBEX_PORT STREQUAL "ch32v30x")
+    include(ports/ch32v30x/ch32v30x.cmake)
     return()
 endif()
 
