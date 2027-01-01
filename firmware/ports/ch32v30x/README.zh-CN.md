@@ -117,3 +117,45 @@ python3 tests/ch32v317_recovery.py --path 8.3.1 --image build/ch32v317/probex.bi
   注：已移除 `ch32v317/wch.c` 中 `probex_wch_rvswd_can_batch()` 的 `l103` 特判（改为 `!narrow && tick <= 72`）。重刷复测 CH585 `1 MHz`–`10 MHz` 均通过，`10 MHz` `12000 B` 吞吐几乎不变（`97.10 / 99.41 kB/s`，`256 B`：`81.59 / 82.83 kB/s`，Flash 读：`95.97 kB/s`），因为 CH585 的 `DMI[0x7F]` 读回 `0x00000000`，`wch_sram_kib(0)` 返回 `0`，`rd_try_wch_pair_memory()` 在进入 `DATA0/DATA1` 双字流之前就已提前退出。`bench.py` 复测 `500 kHz` 和 `10 MHz` 均通过。
 - **L103**。CH32L103DS0 §1.4.26 标明双线调试，参见 [WCH-Link 使用说明](https://img.wch.cn/uploads/file/20250122/1737510981191225.pdf#page=3)。单线 100/500 kHz 和 1/2 MHz 均未获有效响应。默认固件仅公布 RVSWD。
 - 最终实板在第 69 个 60 B 数据包后经 LinkE 复位。两段 BL 整页与首装回读一致，IAP 拒绝单发结束帧。从零重刷成功，复测四轮分别完成 419、398、1079、1087 对 ID/DMSTATUS 并发读取。测试仅使用复位，未隔离三路供电验证冷启动。
+
+## WCH-LinkE (CH32V305)
+
+`PROBEX_PORT=ch32v30x -DPROBEX_BOARD=wchlinke`（独立板型目录 `boards/wchlinke/`，`profile` ID `20`，产品名 `ProbeX WCH-LinkE`，序列号前缀 `PXWLE-`）在保留 **WCH-LinkE 原厂 8 KiB IAP Bootloader（`4348:55e0`）** 的前提下运行 ProbeX，免拆机直刷并可随时刷回原厂固件。
+
+### 构建与烧写
+
+```sh
+export PATH="$HOME/DevTools/riscv32-wch-elf-gcc-15/bin:$PATH"
+tc=$PWD/ports/ch32v30x/toolchain.cmake
+cmake -S . -B build/wchlinke -G Ninja -DPROBEX_PORT=ch32v30x -DPROBEX_BOARD=wchlinke \
+  -DCMAKE_TOOLCHAIN_FILE="$tc" -DPython3_EXECUTABLE="$(which python3)" \
+  -DCH32V307_SDK_DIR=/path/to/openwch-ch32v307 \
+  -DPROBEX_CHERRYUSB_DIR=/path/to/CherryUSB
+cmake --build build/wchlinke --target probex
+
+# 首次从原厂 RV (1a86:8010) / 出厂 IAP (4348:55e0) 刷写，或从运行中的 ProbeX WCH-LinkE 升级：
+python3 scripts/ch32_iap.py --path <bus.port...> --image build/wchlinke/probex.bin
+```
+
+### 硬件映射与内存约束
+
+- **引脚映射**：目标 RVSWD 使用 `PA13`（SWDIO）/ `PA14`（SWCLK），启动时通过 `GPIO_Remap_SWJ_Disable` 释放；CDC ACM 桥接使用 `USART3`（`PB10` TX / `PB11` RX，DMA1 通道 2 发 / 通道 3 收，无独立启动日志串口）。
+- **时钟与 USB**：与 V317 共用 8 MHz HSE 探测逻辑；WCH-LinkE 无外部晶振时自动回退至 8 MHz HSI × 18 跑 144 MHz，USBHS 协商为 Full-Speed（64 B Bulk 包）。
+- **兼容原厂 BL**：向量表位于 `0x08002038`（在 `+0x50/+0x54` 放置原厂校验魔数 `0x12345678` / `0x39373533`），入口从零地址别名 `0x00002000` 切至 `0x0800xxxx` 并清理 BL 残留 PFIC 中断；`Control 0x0A`（`destination=3`）在将 HCLK 临时 2 分频（`72 MHz` → Flash 访问时钟 `36 MHz ≤ 60 MHz`）后对 `0x08037F00` 执行 256 B 快闪 RMW，仅改 `0x08037F0D = 0xA5` 并软复位回 `4348:55e0`（按住板上 ModeS / `PC7` 重新插拔亦可硬件强制进 IAP）。
+- **Flash 与 SRAM 预算**：CH32V305FBP6 实测 128 KiB 零等待 Flash（应用占 120 KiB：`0x08002000..0x0801FFFF`）与 32 KiB SRAM。为避免 144 MHz 下读取非零等待扩展 Flash 超过 60 MHz 访问时钟上限，应用除 `wch.c`（保持 `-O2 -mno-save-restore`）外采用 `-Oz -msave-restore`，整包链接断言严格位于 120 KiB 零等待区内（实测 `121,871 B`）；CDC 环缓缩至 `2 KiB + 2 KiB`、Vendor RX 队列 `4 × 512 B`、TX 槽 `2` 个，静态 SRAM 为 `25,192 B`（24.60 KiB），预留 `7,576 B`（7.40 KiB）栈空间。
+
+### 实板验收（WCH-LinkE FS → CH32V317 @ 144 MHz）
+
+在 WCH-LinkE（`CH32V305FBP6`，`0x30520518`，`PXWLE-CF34B15E`，USB 路径 `8.3.4`，FS 64 B Bulk）上完成：原厂 IAP 首刷、`Control 0x0A` 软进出厂 IAP 往返重刷、非法目的地与 Vendor 边界帧拒绝、USART3 RX 捕获 V317 启动日志、10 MHz RVSWD 并发 2 Mbaud 16 KiB TX 环缓回绕（零丢包/零错误），以及全部 9 档 RVSWD 读写校验：
+
+| RVSWD 档位 | 256 B SRAM 读 / 写 (kB/s) | 4096 B SRAM 读 / 写 (kB/s) | 2048 B Flash 读 (kB/s) |
+|---:|---:|---:|---:|
+| 100 kHz | 3.17 / 3.18 | 3.41 / 3.40 | 3.15 |
+| 500 kHz | 14.86 / 14.81 | 16.12 / 16.12 | 14.87 |
+| 1 MHz | 26.67 / 26.89 | 30.34 / 30.42 | 26.89 |
+| 2 MHz | 42.84 / 41.51 | 47.84 / 48.86 | 44.44 |
+| 3 MHz | 51.75 / 52.42 | 57.82 / 58.94 | 52.71 |
+| 4 MHz | 58.48 / 58.11 | 65.82 / 66.92 | 59.82 |
+| 6 MHz | 69.19 / 70.37 | 75.45 / 76.07 | 68.93 |
+| 8 MHz | 72.42 / 72.41 | 81.27 / 83.22 | 73.84 |
+| 10 MHz | 74.39 / 74.44 | 84.55 / 86.67 | 76.95 |

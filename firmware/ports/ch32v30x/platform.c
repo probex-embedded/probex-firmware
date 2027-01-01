@@ -4,6 +4,9 @@
 
 void log_text(const char *s)
 {
+#ifdef PROBEX_BOARD_WCHLINKE
+    (void)s;
+#else
     while (*s) {
         while (!USART_GetFlagStatus(USART1, USART_FLAG_TXE)) {
         }
@@ -11,9 +14,18 @@ void log_text(const char *s)
     }
     while (!USART_GetFlagStatus(USART1, USART_FLAG_TC)) {
     }
+#endif
 }
 bool platform_init(void)
 {
+#ifdef PROBEX_BOARD_WCHLINKE
+    RCC_APB2PeriphClockCmd(RCC_APB2Periph_AFIO | RCC_APB2Periph_GPIOA | RCC_APB2Periph_GPIOB | RCC_APB2Periph_GPIOC,
+                           ENABLE);
+    GPIO_PinRemapConfig(GPIO_Remap_SWJ_Disable, ENABLE);
+    GPIO_InitTypeDef pin = {GPIO_Pin_13 | GPIO_Pin_14, GPIO_Speed_50MHz, GPIO_Mode_IN_FLOATING};
+    GPIO_Init(GPIOA, &pin);
+    return layout_matches(*(volatile uint32_t *)0x1ffff704, FLASH->OBR);
+#else
     RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA | RCC_APB2Periph_GPIOC | RCC_APB2Periph_USART1, ENABLE);
     GPIO_InitTypeDef pin = {GPIO_Pin_0 | GPIO_Pin_2, GPIO_Speed_50MHz, GPIO_Mode_IN_FLOATING};
     GPIO_Init(GPIOC, &pin);
@@ -41,6 +53,7 @@ bool platform_init(void)
     }
     log_text(" CODE=224K SRAM=96K\r\n");
     return true;
+#endif
 }
 bool platform_has_hse(void)
 {

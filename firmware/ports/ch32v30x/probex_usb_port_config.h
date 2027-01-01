@@ -5,6 +5,7 @@
 #ifndef PROBEX_CH32_USB_PORT_CONFIG_H
 #define PROBEX_CH32_USB_PORT_CONFIG_H
 
+#include "board_config.h"
 #include "platform.h"
 
 #ifndef PROBER_USB_MANUFACTURER
@@ -12,11 +13,11 @@
 #endif
 
 #ifndef PROBER_USB_PRODUCT
-#define PROBER_USB_PRODUCT "ProbeX CH32V317"
+#define PROBER_USB_PRODUCT CH32_USB_PRODUCT
 #endif
 
 #ifndef PROBER_USB_SERIAL_PREFIX
-#define PROBER_USB_SERIAL_PREFIX "PX317-"
+#define PROBER_USB_SERIAL_PREFIX CH32_USB_SERIAL_PREFIX
 #endif
 
 #define CONFIG_USB_HS

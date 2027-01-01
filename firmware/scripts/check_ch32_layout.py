@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 from elftools.elf.elffile import ELFFile
-from ch32_iap import BASE, META, manifest
+from ch32_iap import BASE, BOARDS, manifest
 
 
 def check_reset(elf, objdump, library):
@@ -29,11 +29,15 @@ def check_reset(elf, objdump, library):
         raise ValueError("LZ4 image mismatch")
 
 
-def check(name, limit, version, objdump=None, library=None):
-    if limit != META:
+def check(name, limit, version, objdump=None, library=None, board="ch32v317"):
+    if board not in BOARDS:
+        raise ValueError(f"unsupported CH32 board {board!r}")
+    cfg = BOARDS[board]
+    if limit != cfg["meta"]:
         raise ValueError("unexpected CH32 layout limit")
     app = name == "probex"
-    lo, hi = (BASE, META) if app else (BASE - 8192, BASE)
+    lo, hi = (BASE, cfg["meta"]) if app else (BASE - 8192, BASE)
+    sram_limit = cfg["sram_limit_kib"] if app else 28
     image = bytearray()
     pages = {}
     with open(name + ".elf", "rb") as f:
@@ -49,7 +53,7 @@ def check(name, limit, version, objdump=None, library=None):
             v = s["p_vaddr"]
             if (
                 v >= 0x20000000
-                and v + s["p_memsz"] > 0x20000000 + (84 if app else 28) * 1024
+                and v + s["p_memsz"] > 0x20000000 + sram_limit * 1024
             ):
                 raise ValueError("SRAM overflow")
             if not s["p_filesz"]:
@@ -76,9 +80,15 @@ def check(name, limit, version, objdump=None, library=None):
         if image != Path("probex.bin").read_bytes():
             raise ValueError("ELF/BIN mismatch")
         Path("probex.json").write_text(
-            json.dumps(manifest(image, limit, version), indent=2) + "\n"
+            json.dumps(manifest(image, limit, version, board=board), indent=2) + "\n"
         )
 
 
 if __name__ == "__main__":
-    check(sys.argv[1], int(sys.argv[2]), sys.argv[3], *sys.argv[4:])
+    argv = list(sys.argv[1:])
+    board = "ch32v317"
+    if "--board" in argv:
+        idx = argv.index("--board")
+        board = argv[idx + 1]
+        del argv[idx : idx + 2]
+    check(argv[0], int(argv[1]), argv[2], *argv[3:], board=board)

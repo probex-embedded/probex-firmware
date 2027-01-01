@@ -8,9 +8,16 @@ _start:
     .option push
     .option norvc
     j handle_reset
+#ifdef PROBEX_BOARD_WCHLINKE
+    /* Pad to exact offset 0x38 so _vector_base[6..7] land at +0x50/+0x54. */
+    .rept 13
+    .word 0
+    .endr
+#endif
     .option pop
 
     .section .vector,"ax",@progbits
+    .global _vector_base
     .align 1
 _vector_base:
     .option push
@@ -21,8 +28,13 @@ _vector_base:
     .word HardFault_Handler
     .word 0
     .word Ecall_M_Mode_Handler
+#ifdef PROBEX_BOARD_WCHLINKE
+    .word 0x12345678        /* +0x50: Factory IAP BL magic word 0 */
+    .word 0x39373533        /* +0x54: Factory IAP BL magic word 1 */
+#else
     .word 0
     .word 0
+#endif
     .word Ecall_U_Mode_Handler
     .word Break_Point_Handler
     .word 0
@@ -319,6 +331,29 @@ DMA2_Channel11_IRQHandler:
     .weak handle_reset
     .align 1
 handle_reset:
+#ifdef PROBEX_BOARD_WCHLINKE
+    /* Factory BL jumps to zero-alias 0x00002000 from Software_IRQHandler.
+     * Switch PC to physical 0x0800xxxx before any PC-relative la/auipc,
+     * and disable/clear all PFIC interrupts left active by the BL. */
+    .option push
+    .option norvc
+    .option norelax
+    lui t0, %hi(0f)
+    addi t0, t0, %lo(0f)
+    jr t0
+0:
+    li t0, 0xE000E000
+    li t1, -1
+    sw t1, 0x180(t0)
+    sw t1, 0x184(t0)
+    sw t1, 0x188(t0)
+    sw t1, 0x18C(t0)
+    sw t1, 0x280(t0)
+    sw t1, 0x284(t0)
+    sw t1, 0x288(t0)
+    sw t1, 0x28C(t0)
+    .option pop
+#endif
     .option push
     .option norelax
     la gp, __global_pointer$

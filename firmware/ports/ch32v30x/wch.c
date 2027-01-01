@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
+#include "board_config.h"
 #include "board_hal.h"
 #include "platform.h"
 #include "probex_pal.h"
@@ -17,7 +18,20 @@ enum mode { FREE, SINGLE, DUAL };
 static volatile enum mode owner;
 static unsigned tick;
 static bool narrow;
-enum { IO = 1, CLK = 4, INPUT = 4, PULL = 8, OUTPUT = 1, CLOCK_OUT = 1 };
+enum {
+    IO = 1U << WCH_IO_PIN,
+    CLK = 1U << WCH_CLK_PIN,
+    IO_CFG_MASK = 15U << WCH_IO_SHIFT,
+    CLK_CFG_MASK = 15U << WCH_CLK_SHIFT,
+    INPUT = 4,
+    PULL = 8,
+    OUTPUT = 1,
+    CLOCK_OUT = 1,
+};
+static inline unsigned io_bshr(unsigned level)
+{
+    return (level << WCH_IO_PIN) | ((level ^ 1U) << (WCH_IO_PIN + 16U));
+}
 static inline unsigned now(void)
 {
     return probex_pal_cycles32_now();
@@ -29,11 +43,12 @@ static inline void wait_until(unsigned t)
 }
 static inline bool high(void)
 {
-    return GPIOC->INDR & IO;
+    return (WCH_GPIO->INDR & IO) != 0U;
 }
 static inline void pins(unsigned data, unsigned clk)
 {
-    GPIOC->CFGLR = (GPIOC->CFGLR & ~0xf0fU) | data | (clk << 8);
+    WCH_GPIO_CFG = (WCH_GPIO_CFG & ~(IO_CFG_MASK | CLK_CFG_MASK)) |
+                   (data << WCH_IO_SHIFT) | (clk << WCH_CLK_SHIFT);
 }
 void probex_board_debug_pins_release(void)
 {
@@ -51,10 +66,10 @@ static probex_status_t acquire(enum mode mode, unsigned hz)
     tick = SystemCoreClock / hz;
     owner = mode;
     if (mode == DUAL) {
-        GPIOC->BSHR = IO | CLK;
+        WCH_GPIO->BSHR = IO | CLK;
         pins(OUTPUT, CLOCK_OUT);
     } else
-        GPIOC->BCR = IO;
+        WCH_GPIO->BCR = IO;
     probex_pal_irq_unlock(irq);
     return PROBER_STATUS_OK;
 }
@@ -67,18 +82,18 @@ probex_status_t probex_wch_rvswd_start(uint32_t hz, bool early)
     if (st != PROBER_STATUS_OK)
         return st;
     for (unsigned i = 0; i < 100; i++) {
-        GPIOC->BCR = CLK;
+        WCH_GPIO->BCR = CLK;
         wait_until(now() + tick / 2);
-        GPIOC->BSHR = CLK;
+        WCH_GPIO->BSHR = CLK;
         wait_until(now() + tick / 2);
     }
-    GPIOC->BCR = CLK | IO;
+    WCH_GPIO->BCR = CLK | IO;
     wait_until(now() + tick);
-    GPIOC->BSHR = CLK;
+    WCH_GPIO->BSHR = CLK;
     wait_until(now() + tick);
-    GPIOC->BSHR = IO;
+    WCH_GPIO->BSHR = IO;
     wait_until(now() + tick);
-    GPIOC->BCR = CLK;
+    WCH_GPIO->BCR = CLK;
     return PROBER_STATUS_OK;
 }
 void probex_wch_rvswd_stop(void)
@@ -99,13 +114,13 @@ typedef struct {
 static inline void fall(wire_t *w)
 {
     wait_until(w->next);
-    GPIOC->BCR = CLK;
+    WCH_GPIO->BCR = CLK;
     TRACE_EDGE(w->index, 0, now());
 }
 static inline void rise(wire_t *w)
 {
     wait_until(w->next + w->half);
-    GPIOC->BSHR = CLK;
+    WCH_GPIO->BSHR = CLK;
 #ifdef CH32_WIRE_TIMING
     TRACE_EDGE(w->index, 1, now());
     w->index++;
@@ -119,7 +134,7 @@ static inline void transmit(wire_t *w, unsigned value, unsigned bits)
         unsigned level = value >> 31;
         fall(w);
         __asm__ volatile(".rept 8; nop; .endr");
-        GPIOC->BSHR = level | ((level ^ 1U) << 16);
+        WCH_GPIO->BSHR = io_bshr(level);
         rise(w);
         value <<= 1;
     } while (--bits);
@@ -141,19 +156,20 @@ static inline void turn(wire_t *w, unsigned cfg, unsigned level)
 {
     fall(w);
     wait_until(now() + 16);
-    if ((cfg & 15U) == OUTPUT)
-        GPIOC->BSHR = level | ((level ^ 1U) << 16);
-    GPIOC->CFGLR = cfg;
+    const unsigned io_mode = (cfg >> WCH_IO_SHIFT) & 15U;
+    if (io_mode == OUTPUT)
+        WCH_GPIO->BSHR = io_bshr(level);
+    WCH_GPIO_CFG = cfg;
     // Select the weak pull-up only after the output driver is off.
-    if ((cfg & 15U) == PULL)
-        GPIOC->BSHR = IO;
+    if (io_mode == PULL)
+        WCH_GPIO->BSHR = IO;
     unsigned settle = w->half < 54 ? 54 : w->half;
     w->next = now() + settle - w->half;
     rise(w);
 }
 
-// PC2 clock, PC0 data. BCR falls before BSHR changes data. Each MSB
-// selects either bit 0 (set) or bit 16 (clear) with no data-dependent branch.
+// BCR falls before BSHR changes data. Each MSB selects either IO (set)
+// or IO << 16 (clear) with no data-dependent branch.
 // clang-format off
 #define PAD(n) ".rept " #n "; nop; .endr; "
 #define TX_BITS(lo, hi) \
@@ -163,8 +179,9 @@ static inline void turn(wire_t *w, unsigned cfg, unsigned level)
         "sw %[clk],16(%[port]); slli %[v],%[v],1; addi %[n],%[n],-1; " PAD(hi) \
         "bnez %[n],1b; .option pop" \
         : [v] "+&r"(value), [n] "+&r"(bits) \
-        : [port] "r"(GPIOC), [clk] "r"(CLK), [mask] "r"(0x10001U), [reset] "r"(0x10000U) \
+        : [port] "r"(WCH_GPIO), [clk] "r"(CLK), [mask] "r"(IO | (IO << 16)), [reset] "r"(IO << 16) \
         : "t0", "memory")
+#if WCH_IO_PIN == 0
 #define RX_BITS(lo, hi) \
     __asm__ volatile(".option push; .option norvc; .balign 4; " \
         "1: sw %[clk],20(%[port]); slli %[v],%[v],1; " PAD(lo) \
@@ -172,7 +189,17 @@ static inline void turn(wire_t *w, unsigned cfg, unsigned level)
         "lw t0,8(%[port]); andi t0,t0,1; or %[v],%[v],t0; " \
         "bnez %[n],1b; .option pop" \
         : [v] "+&r"(value), [n] "+&r"(bits) \
-        : [port] "r"(GPIOC), [clk] "r"(CLK) : "t0", "memory")
+        : [port] "r"(WCH_GPIO), [clk] "r"(CLK) : "t0", "memory")
+#else
+#define RX_BITS(lo, hi) \
+    __asm__ volatile(".option push; .option norvc; .balign 4; " \
+        "1: sw %[clk],20(%[port]); slli %[v],%[v],1; " PAD(lo) \
+        "sw %[clk],16(%[port]); addi %[n],%[n],-1; " PAD(hi) \
+        "lw t0,8(%[port]); srli t0,t0,%[shift]; andi t0,t0,1; or %[v],%[v],t0; " \
+        "bnez %[n],1b; .option pop" \
+        : [v] "+&r"(value), [n] "+&r"(bits) \
+        : [port] "r"(WCH_GPIO), [clk] "r"(CLK), [shift] "i"(WCH_IO_PIN) : "t0", "memory")
+#endif
 // clang-format on
 static __attribute__((noinline)) void fast_tx(unsigned value, unsigned period, unsigned bits)
 {
@@ -208,6 +235,7 @@ static unsigned fast_rx(unsigned bits, unsigned period)
     unsigned count = bits, t = now();
 #endif
     switch (period) {
+#if WCH_IO_PIN == 0
     case 48:
         RX_BITS(21, 15);
         break;
@@ -223,6 +251,23 @@ static unsigned fast_rx(unsigned bits, unsigned period)
     default: // 10 MHz nominal
         RX_BITS(2, 0);
         break;
+#else
+    case 48:
+        RX_BITS(21, 14);
+        break;
+    case 36:
+        RX_BITS(15, 8);
+        break;
+    case 24:
+        RX_BITS(9, 2);
+        break;
+    case 18:
+        RX_BITS(4, 0);
+        break;
+    default: // 10 MHz nominal
+        RX_BITS(1, 0);
+        break;
+#endif
     }
 #ifdef CH32_WIRE_TIMING
     if (count == 32)
@@ -261,11 +306,11 @@ probex_status_t probex_wch_rvswd_short(uint8_t header, uint32_t data, bool early
         return PROBER_STATUS_CANCELLED;
     }
     bool paused = uart_tx_quiet();
-    const unsigned output = GPIOC->CFGLR;
-    const unsigned input = (output & ~15U) | PULL;
-    GPIOC->BSHR = CLK;
+    const unsigned output = WCH_GPIO_CFG;
+    const unsigned input = (output & ~IO_CFG_MASK) | (PULL << WCH_IO_SHIFT);
+    WCH_GPIO->BSHR = CLK;
     wait_until(now() + tick);
-    GPIOC->BCR = IO;
+    WCH_GPIO->BCR = IO;
     w.next = now() + 2 * tick;
     if (tick < 72) {
         wait_until(w.next);
@@ -321,11 +366,11 @@ probex_status_t probex_wch_rvswd_short(uint8_t header, uint32_t data, bool early
     transmit(&w, 2, 2);
     wait_until(w.next);
     // L103 requires idle SWCLK low across host scheduling gaps.
-    GPIOC->BSHR = IO;
+    WCH_GPIO->BSHR = IO;
     wait_until(now() + tick);
-    GPIOC->BCR = CLK;
+    WCH_GPIO->BCR = CLK;
     if (paused)
-        USART2->CTLR3 |= USART_CTLR3_DMAT;
+        uart_tx_resume();
     probex_pal_irq_unlock(irq);
     *reply = (wch_rvswd_capture_t){payload, tail << 4};
     return owner == DUAL && !probex_usb_protocol_reset_pending() ? PROBER_STATUS_OK
@@ -367,18 +412,18 @@ static probex_status_t pulse(unsigned width, uint32_t *read, bool reset)
         return PROBER_STATUS_IO_FAULT;
     }
     // Clear the latch before driving. Return to input before enabling
-    // the weak pull-up so PC0 never drives high during target replies.
-    const unsigned base = GPIOC->CFGLR & ~15U;
-    GPIOC->BCR = IO;
-    GPIOC->CFGLR = base | OUTPUT;
+    // the weak pull-up so SWIO never drives high during target replies.
+    const unsigned base = WCH_GPIO_CFG & ~IO_CFG_MASK;
+    WCH_GPIO->BCR = IO;
+    WCH_GPIO_CFG = base | (OUTPUT << WCH_IO_SHIFT);
     unsigned edge = now();
     if (reset)
         probex_pal_irq_unlock(irq);
     if (width)
         wait_until(edge + width);
-    GPIOC->CFGLR = base | INPUT;
-    GPIOC->BSHR = IO;
-    GPIOC->CFGLR = base | PULL;
+    WCH_GPIO_CFG = base | (INPUT << WCH_IO_SHIFT);
+    WCH_GPIO->BSHR = IO;
+    WCH_GPIO_CFG = base | (PULL << WCH_IO_SHIFT);
     if (read) {
         wait_until(edge + 5 * tick);
         *read = (*read << 1) | high();

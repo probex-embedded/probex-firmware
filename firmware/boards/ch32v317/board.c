@@ -56,10 +56,10 @@ probex_status_t probex_board_enter_bootloader(probex_bootloader_t dest)
     probex_board_debug_pins_release();
     cdc_uart_bridge_reset();
     uint32_t irq = probex_pal_irq_lock();
-    USART_Cmd(USART2, DISABLE);
+    cdc_uart_set_enabled(false);
     if (request_iap())
         NVIC_SystemReset();
-    USART_Cmd(USART2, ENABLE);
+    cdc_uart_set_enabled(true);
     probex_pal_irq_unlock(irq);
     log_text("IAP request failed\r\n");
     return PROBER_STATUS_IO_FAULT;

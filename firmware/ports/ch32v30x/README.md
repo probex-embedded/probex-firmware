@@ -146,3 +146,45 @@ USART2 uses DMA1 channels 6/7 with 8 KiB per direction. At 460800 baud and above
   The `l103` chip-ID gate in `ch32v317/wch.c` (`probex_wch_rvswd_can_batch()`) was removed to match other ports (`!narrow && tick <= 72`). After rebuilding and reflashing, CH585 still passed `1 MHz`–`10 MHz` with essentially unchanged throughput (`10 MHz` `12000 B`: `97.10 / 99.41 kB/s`, `256 B`: `81.59 / 82.83 kB/s`, Flash R: `95.97 kB/s`), because CH585 returns `DMI[0x7F] = 0x00000000`, so `wch_sram_kib(0)` returns `0` and `rd_try_wch_pair_memory()` exits before entering the `DATA0/DATA1` pair stream. Follow-up `bench.py` runs passed at both `500 kHz` and `10 MHz`.
 - **L103 results.** `CH32L103DS0` §1.4.26 specifies two-wire debugging (see the [WCH-Link manual](https://img.wch.cn/uploads/file/20250122/1737510981191225.pdf#page=3)). L103 gave no valid SDI response at 100/500 kHz or 1/2 MHz. The default build advertises only RVSWD.
 - **Interrupted OTA recovery**: Resetting V317 via LinkE after the 69th 60 B data packet left both BL segments identical to first install; IAP rejected a standalone END frame, re-flashed cleanly from scratch, and passed four follow-up concurrent test rounds (`419`, `398`, `1,079`, `1,087` ID/DMSTATUS pairs). Tested via reset only (cold power-cycle with isolated rails not tested).
+
+## WCH-LinkE (CH32V305)
+
+`PROBEX_PORT=ch32v30x -DPROBEX_BOARD=wchlinke` (dedicated board directory `boards/wchlinke/`, `profile` ID `20`, USB product `ProbeX WCH-LinkE`, serial prefix `PXWLE-`) runs ProbeX directly on **WCH-LinkE** while **preserving the factory 8 KiB IAP bootloader (`4348:55e0`)**, enabling solderless flashing and reversible recovery back to official WCH firmware.
+
+### Build and Flash
+
+```sh
+export PATH="$HOME/DevTools/riscv32-wch-elf-gcc-15/bin:$PATH"
+tc=$PWD/ports/ch32v30x/toolchain.cmake
+cmake -S . -B build/wchlinke -G Ninja -DPROBEX_PORT=ch32v30x -DPROBEX_BOARD=wchlinke \
+  -DCMAKE_TOOLCHAIN_FILE="$tc" -DPython3_EXECUTABLE="$(which python3)" \
+  -DCH32V307_SDK_DIR=/path/to/openwch-ch32v307 \
+  -DPROBEX_CHERRYUSB_DIR=/path/to/CherryUSB
+cmake --build build/wchlinke --target probex
+
+# Flash from official LinkE-RV (1a86:8010), factory IAP (4348:55e0), or running ProbeX WCH-LinkE:
+python3 scripts/ch32_iap.py --path <bus.port...> --image build/wchlinke/probex.bin
+```
+
+### Hardware Mapping and Memory Constraints
+
+- **Pins**: Target RVSWD uses `PA13` (SWDIO) / `PA14` (SWCLK), released via `GPIO_Remap_SWJ_Disable` at boot; CDC ACM bridges `USART3` (`PB10` TX / `PB11` RX, DMA1 Ch2 TX / Ch3 RX; no separate boot log UART).
+- **Clock & USB**: Shares the same 8 MHz HSE probe as CH32V317. Without an external crystal, WCH-LinkE falls back to 8 MHz HSI × 18 = 144 MHz and USBHS Full-Speed (64 B bulk endpoints).
+- **Factory BL compatibility**: Vector table starts at `0x08002038` with the required factory BL magic words `0x12345678` / `0x39373533` at `+0x50/+0x54`; startup transitions from zero-alias `0x00002000` to `0x0800xxxx` and clears residual PFIC IRQs left by the BL's `Software_IRQHandler`. `Control 0x0A` (`destination=3`) temporarily divides HCLK by 2 (`72 MHz` → `36 MHz ≤ 60 MHz` Flash clock), RMWs the 256 B factory config page at `0x08037F00` to set `0x08037F0D = 0xA5` (preserving all other 255 bytes), and resets into `4348:55e0`. Holding ModeS (`PC7`) while replugging also forces factory IAP in hardware.
+- **Flash & SRAM budget**: Real CH32V305FBP6 silicon provides 128 KiB zero-wait Flash (`120 KiB` app space `0x08002000..0x0801FFFF`) and 32 KiB SRAM. Because CH32V30x non-zero-wait extended Flash (`>= 0x08020000`) requires Flash access clock `<= 60 MHz`, the WCH-LinkE build compiles with `-Oz -msave-restore` (keeping `wch.c` at `-O2 -mno-save-restore`) and enforces a linker assertion that the entire image fits within the 120 KiB zero-wait region (`121,871 B` measured). CDC rings are tuned to `2 KiB + 2 KiB`, vendor RX queue to `4 × 512 B`, and vendor TX slots to `2`, bringing static SRAM to `25,192 B` (`24.60 KiB`) with `7,576 B` (`7.40 KiB`) reserved for stack.
+
+### Bench Verification (WCH-LinkE FS → CH32V317 @ 144 MHz)
+
+Verified on WCH-LinkE (`CH32V305FBP6`, `0x30520518`, `PXWLE-CF34B15E`, USB route `8.3.4`, FS 64 B bulk): initial factory-IAP flash, hands-free `Control 0x0A` → `4348:55e0` → reflash round-trip, negative Control/framing checks, USART3 RX capture of V317 boot logs, concurrent 10 MHz RVSWD + 2 Mbaud 16 KiB TX ring-wrap (zero errors), and all 9 RVSWD speeds:
+
+| RVSWD Rate | 256 B SRAM R / W (kB/s) | 4096 B SRAM R / W (kB/s) | 2048 B Flash R (kB/s) |
+|---:|---:|---:|---:|
+| 100 kHz | 3.17 / 3.18 | 3.41 / 3.40 | 3.15 |
+| 500 kHz | 14.86 / 14.81 | 16.12 / 16.12 | 14.87 |
+| 1 MHz | 26.67 / 26.89 | 30.34 / 30.42 | 26.89 |
+| 2 MHz | 42.84 / 41.51 | 47.84 / 48.86 | 44.44 |
+| 3 MHz | 51.75 / 52.42 | 57.82 / 58.94 | 52.71 |
+| 4 MHz | 58.48 / 58.11 | 65.82 / 66.92 | 59.82 |
+| 6 MHz | 69.19 / 70.37 | 75.45 / 76.07 | 68.93 |
+| 8 MHz | 72.42 / 72.41 | 81.27 / 83.22 | 73.84 |
+| 10 MHz | 74.39 / 74.44 | 84.55 / 86.67 | 76.95 |

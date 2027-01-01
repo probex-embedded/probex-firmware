@@ -2,11 +2,21 @@
 ENTRY(_start)
 MEMORY {
  FLASH (rx) : ORIGIN = @app@, LENGTH = @meta@ - @app@
- RAM (rwx) : ORIGIN = 0x20000000, LENGTH = 96K
+ RAM (rwx) : ORIGIN = 0x20000000, LENGTH = @ram_kb@K
 }
 SECTIONS {
- .init : AT(@app@) { KEEP(*(.init)) . = ALIGN(64); KEEP(*(.vector)) KEEP(*(.ota_identity)) } > FLASH
- .text : AT(ADDR(.text)) { *(.text*) *(.rodata* .srodata*) . = ALIGN(4); } > FLASH
+ @init_section@
+ .text : AT(ADDR(.text)) {
+   KEEP(*(.text.handle_reset))
+   *wch.c.obj(.text*)
+   *cdc.c.obj(.text*)
+   *usb*.obj(.text*)
+   *pal.c.obj(.text*)
+   _ehot = .;
+   *(.text*)
+   *(.rodata* .srodata*)
+   . = ALIGN(4);
+ } > FLASH
  .data : AT(LOADADDR(.text) + SIZEOF(.text)) {
    _data_vma = .;
    __global_pointer$ = . + 0x800;
@@ -15,6 +25,7 @@ SECTIONS {
    _edata = .;
  } > RAM
  ASSERT(LOADADDR(.data) + SIZEOF(.data) <= @meta@, "flash overflow")
+ @extra_asserts@
  _data_lma = LOADADDR(.data);
  .bss (NOLOAD) : {
    _sbss = .;
@@ -23,5 +34,5 @@ SECTIONS {
    _ebss = .;
  } > RAM
  _eusrstack = ORIGIN(RAM) + LENGTH(RAM);
- ASSERT(_ebss <= _eusrstack - 12288, "insufficient stack")
+ ASSERT(_ebss <= _eusrstack - @min_stack@, "insufficient stack")
 }

@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
+#include "board_config.h"
 #include "cdc_uart_bridge.h"
 #include "platform.h"
 #include "probex_pal.h"
@@ -6,9 +7,22 @@
 
 #include <string.h>
 
-enum { SIZE = 8192, MASK = SIZE - 1 };
-#define RX DMA1_Channel6
-#define TX DMA1_Channel7
+#ifndef CH32_CDC_RING_SIZE
+#define CH32_CDC_RING_SIZE 8192U
+#endif
+enum { SIZE = CH32_CDC_RING_SIZE, MASK = SIZE - 1 };
+_Static_assert((SIZE & (SIZE - 1U)) == 0U && SIZE > CDC_OUT_BUFFER_SIZE, "CDC ring must be a power of two larger than packet");
+
+#define RX       CDC_DMA_RX
+#define TX       CDC_DMA_TX
+#define RX_CGIF  CDC_RX_CGIF
+#define RX_TCIF  CDC_RX_TCIF
+#define RX_CTCIF CDC_RX_CTCIF
+#define RX_TEIF  CDC_RX_TEIF
+#define TX_CGIF  CDC_TX_CGIF
+#define TX_TCIF  CDC_TX_TCIF
+#define TX_TEIF  CDC_TX_TEIF
+
 static _Alignas(4) uint8_t rx[SIZE], tx[SIZE], packet[CDC_OUT_BUFFER_SIZE];
 static unsigned tx_head, tx_tail, tx_busy;
 static unsigned rx_base, rx_tail;
@@ -23,11 +37,11 @@ bool uart_tx_quiet(void)
 {
     if (!tx_busy || coding.dwDTERate < 460800)
         return false;
-    USART2->CTLR3 &= ~USART_CTLR3_DMAT;
+    CDC_USART->CTLR3 &= ~USART_CTLR3_DMAT;
     // At 144 MHz allow up to 50 us for the shift and data registers,
     // then 16.7 us for the trailing response from the target.
     unsigned start = probex_pal_cycles32_now();
-    while (!(USART2->STATR & USART_FLAG_TC) && probex_pal_cycles32_now() - start < 7200U) {
+    while (!(CDC_USART->STATR & USART_FLAG_TC) && probex_pal_cycles32_now() - start < 7200U) {
     }
     start = probex_pal_cycles32_now();
     while (probex_pal_cycles32_now() - start < 2400U) {
@@ -35,12 +49,22 @@ bool uart_tx_quiet(void)
     return true;
 }
 
+void uart_tx_resume(void)
+{
+    CDC_USART->CTLR3 |= USART_CTLR3_DMAT;
+}
+
+void cdc_uart_set_enabled(bool enable)
+{
+    USART_Cmd(CDC_USART, enable ? ENABLE : DISABLE);
+}
+
 static void rx_start(void)
 {
     RX->CFGR = 0;
-    DMA1->INTFCR = DMA_CGIF6;
+    DMA1->INTFCR = RX_CGIF;
     rx_base = rx_tail = 0;
-    RX->PADDR = (uintptr_t)&USART2->DATAR;
+    RX->PADDR = (uintptr_t)&CDC_USART->DATAR;
     RX->MADDR = (uintptr_t)rx;
     RX->CNTR = SIZE;
     RX->CFGR = DMA_CFGR1_MINC | DMA_CFGR1_CIRC | DMA_CFGR1_PL_1 | DMA_CFGR1_EN;
@@ -52,12 +76,12 @@ static unsigned rx_position(void)
 {
     unsigned left;
     do {
-        if (DMA1->INTFR & DMA_TCIF6) {
-            DMA1->INTFCR = DMA_CTCIF6;
+        if (DMA1->INTFR & RX_TCIF) {
+            DMA1->INTFCR = RX_CTCIF;
             rx_base += SIZE;
         }
         left = RX->CNTR;
-    } while (DMA1->INTFR & DMA_TCIF6);
+    } while (DMA1->INTFR & RX_TCIF);
     atomic_signal_fence(memory_order_acquire);
     return rx_base + SIZE - left;
 }
@@ -65,7 +89,7 @@ static unsigned rx_position(void)
 static void tx_reset(void)
 {
     TX->CFGR = 0;
-    DMA1->INTFCR = DMA_CGIF7;
+    DMA1->INTFCR = TX_CGIF;
     tx_head = tx_tail = tx_busy = 0;
 }
 
@@ -74,11 +98,11 @@ static void tx_poll(void)
 {
     if (tx_busy) {
         unsigned flags = DMA1->INTFR;
-        if (!(flags & (DMA_TCIF7 | DMA_TEIF7)))
+        if (!(flags & (TX_TCIF | TX_TEIF)))
             return;
         TX->CFGR = 0;
-        DMA1->INTFCR = DMA_CGIF7;
-        if (flags & DMA_TEIF7)
+        DMA1->INTFCR = TX_CGIF;
+        if (flags & TX_TEIF)
             stats.dma_tx_errors++;
         stats.usb_to_uart_bytes += tx_busy - TX->CNTR;
         tx_tail = (tx_tail + tx_busy) & MASK;
@@ -87,7 +111,7 @@ static void tx_poll(void)
     if (tx_head == tx_tail)
         return;
     tx_busy = (tx_head > tx_tail ? tx_head : SIZE) - tx_tail;
-    TX->PADDR = (uintptr_t)&USART2->DATAR;
+    TX->PADDR = (uintptr_t)&CDC_USART->DATAR;
     TX->MADDR = (uintptr_t)&tx[tx_tail];
     TX->CNTR = tx_busy;
     atomic_signal_fence(memory_order_release);
@@ -111,23 +135,24 @@ void cdc_uart_bridge_set_line_coding(const struct cdc_line_coding *c)
         cfg.USART_WordLength = USART_WordLength_9b;
         cfg.USART_Parity = c->bParityType == 1 ? USART_Parity_Odd : USART_Parity_Even;
     }
-    USART_Cmd(USART2, DISABLE);
-    USART_Init(USART2, &cfg);
+    USART_Cmd(CDC_USART, DISABLE);
+    USART_Init(CDC_USART, &cfg);
     tx_reset();
     rx_start();
-    USART2->CTLR3 |= USART_CTLR3_DMAR | USART_CTLR3_DMAT;
-    USART_Cmd(USART2, ENABLE);
+    CDC_USART->CTLR3 |= USART_CTLR3_DMAR | USART_CTLR3_DMAT;
+    USART_Cmd(CDC_USART, ENABLE);
     probex_pal_irq_unlock(irq);
 }
 void cdc_uart_bridge_init(void)
 {
     RCC_AHBPeriphClockCmd(RCC_AHBPeriph_DMA1, ENABLE);
-    RCC_APB1PeriphClockCmd(RCC_APB1Periph_USART2, ENABLE);
-    GPIO_InitTypeDef p = {GPIO_Pin_2, GPIO_Speed_2MHz, GPIO_Mode_AF_PP};
-    GPIO_Init(GPIOA, &p);
-    p.GPIO_Pin = GPIO_Pin_3;
+    RCC_APB2PeriphClockCmd(CDC_GPIO_CLK, ENABLE);
+    RCC_APB1PeriphClockCmd(CDC_USART_CLK, ENABLE);
+    GPIO_InitTypeDef p = {CDC_TX_PIN, GPIO_Speed_2MHz, GPIO_Mode_AF_PP};
+    GPIO_Init(CDC_GPIO, &p);
+    p.GPIO_Pin = CDC_RX_PIN;
     p.GPIO_Mode = GPIO_Mode_IN_FLOATING;
-    GPIO_Init(GPIOA, &p);
+    GPIO_Init(CDC_GPIO, &p);
     cdc_uart_bridge_set_line_coding(&coding);
     active = false;
 }
@@ -190,14 +215,14 @@ void cdc_uart_bridge_poll(void (*poll)(bool))
     if (poll)
         poll(false);
     irq = probex_pal_irq_lock();
-    unsigned status = USART2->STATR;
+    unsigned status = CDC_USART->STATR;
     if (status & (USART_FLAG_ORE | USART_FLAG_FE | USART_FLAG_PE)) {
-        (void)USART2->DATAR;
+        (void)CDC_USART->DATAR;
         stats.uart_rx_overrun_errors += !!(status & USART_FLAG_ORE);
         stats.uart_rx_framing_errors += !!(status & USART_FLAG_FE);
         stats.uart_rx_parity_errors += !!(status & USART_FLAG_PE);
     }
-    if (DMA1->INTFR & DMA_TEIF6) {
+    if (DMA1->INTFR & RX_TEIF) {
         stats.dma_rx_errors++;
         rx_start();
     }
