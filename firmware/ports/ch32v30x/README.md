@@ -4,7 +4,7 @@
 
 This port brings the ProbeX V2.0 firmware core (`PROBEX_PORT=ch32v30x`, board `ch32v317`, `profile` ID `19`) and a self-hosted WCH-Link-compatible USB IAP bootloader to WCH **CH32V317**. It exposes WCH two-wire **RVSWD** (100 / 500 kHz and 1 / 2 / 3 / 4 / 6 / 8 / 10 MHz) and a **USART2 CDC ACM** DMA bridge over USB High Speed (HS only, 512 B bulk packets, `2,040 B` max ProbeX wire payload). Arm, 4-wire JTAG, cJTAG, `nRESET`, VTref sensing, and status LEDs are disabled.
 
-The 8 KiB LZ4 HC SRAM bootloader was verified on commit `671669e` (earlier split-Flash bench measurements on `6549c37`) with repository version `0.7.1`, WCH GCC 15.2, `openwch/ch32v307`, and mainline `cherry-embedded/CherryUSB` `v1.6.1` (`c9625ffa`, last mainline release carrying `port/ch32/ch32hs/usb_dc_usbhs.c`).
+The 8 KiB LZ4 HC SRAM bootloader was verified on commit `671669e` (earlier split-Flash bench measurements on `6549c37`) with repository version `0.7.1` and WCH GCC 15.2. Commit `18e20dd` splits the bootloader and application into standalone CMake projects, switches external dependencies to `openwch/ch32v307` (`8b3699d9`) and mainline `cherry-embedded/CherryUSB` `v1.6.1` (`c9625ffa`, last mainline release carrying `port/ch32/ch32hs/usb_dc_usbhs.c`), and patches a generated copy of `usb_dc_usbhs.c` in `sdk.cmake` to defer clearing `INT_FG` until the end of each IRQ branch.
 
 ## Build
 
@@ -36,6 +36,8 @@ Optional bench-only CMake flags:
 - `-DCH32_TEST_SDI=ON`: expose unqualified WCH SDI rates (100/500 kHz, 1/2 MHz) for bench testing only (off by default).
 - `-DCH32_WIRE_TIMING=ON`: capture timed GPIO edges and fast payload cycle counts in SRAM.
 
+CI (`.github/workflows/firmware.yml`, job `ch32v317`) builds both projects with the pinned dependencies, runs `tests/ch32_iap/run.sh`, verifies `probex.json`, and packages `ProbeX-CH32V317.zip` (`probex.{bin,json,hex}`, `iap.{elf,hex}`, `install_iap.elf`, READMEs, licenses, and `SHA256SUMS`).
+
 ## Wiring and USB Identities
 
 **Fixed 3.3 V logic only.** Power all boards independently and share a common `GND`.
@@ -43,7 +45,7 @@ Optional bench-only CMake flags:
 | Function | CH32V317 Pin | Connected To | Notes |
 |---|---|---|---|
 | Upstream debug / recovery | `PA13` (SWDIO), `PA14` (SWCLK) | Upstream WCH-LinkE RVSWD | Always kept enabled by BL and app |
-| Probe boot log | `PA9` (USART1 TX), `PA10` (RX) | Upstream WCH-LinkE RX / TX | 115200 8N1 boot/debug logs only |
+| Probe boot log | `PA9` (USART1 TX) | Upstream WCH-LinkE RX | 115200 8N1 TX-only boot/debug logs (`PA10` RX is not initialized) |
 | Target WCH RVSWD | `PC0` (SWIO), `PC2` (SWCLK) | Target `PA13` (SWDIO), `PA14` (SWCLK) | High-Z outside sessions, weak pull-up on receive; no `nRESET` |
 | Target UART (CDC ACM) | `PA2` (USART2 TX), `PA3` (USART2 RX) | Target `PA10` (RX), `PA9` (TX) | 1200–4,000,000 bps, 8N1/8O1/8E1, 1/2 stop bits, DTR-gated |
 

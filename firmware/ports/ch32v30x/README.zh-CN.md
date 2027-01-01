@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-本次 8 KiB LZ4 HC SRAM 引导版基于提交 `671669e`（早期分段 Flash 实测基于 `6549c37`），仓库版本 0.7.1、WCH GCC 15.2、`openwch/ch32v307` 与主线 `cherry-embedded/CherryUSB` `v1.6.1`（`c9625ffa`，最后包含 `port/ch32/ch32hs/usb_dc_usbhs.c` 的主线版本）。以下命令在 `firmware` 目录运行。需要 CMake、Ninja、Python 3、pyelftools、pyusb、libusb 和 pyserial。8 KiB 版还需要主机端 `liblz4` 动态库（macOS 可用 `brew install lz4`，非标准路径可设置 `-DCH32_HOST_LZ4=/path/to/liblz4.dylib`）。
+本次 8 KiB LZ4 HC SRAM 引导版实板验证基于提交 `671669e`（早期分段 Flash 实测基于 `6549c37`），仓库版本 0.7.1、WCH GCC 15.2。提交 `18e20dd` 将 Bootloader 与应用拆分为独立 CMake 工程，外部依赖切换为 `openwch/ch32v307`（`8b3699d9`）与主线 `cherry-embedded/CherryUSB` `v1.6.1`（`c9625ffa`，最后包含 `port/ch32/ch32hs/usb_dc_usbhs.c` 的主线版本），并在 `sdk.cmake` 中对生成的 `usb_dc_usbhs.c` 副本打补丁，将 `INT_FG` 清除延迟到各中断分支末尾。以下命令在 `firmware` 目录运行。需要 CMake、Ninja、Python 3、pyelftools、pyusb、libusb 和 pyserial。8 KiB 版还需要主机端 `liblz4` 动态库（macOS 可用 `brew install lz4`，非标准路径可设置 `-DCH32_HOST_LZ4=/path/to/liblz4.dylib`）。
 
 ```sh
 export PATH="$HOME/DevTools/riscv32-wch-elf-gcc-15/bin:$PATH"
@@ -25,6 +25,8 @@ cmake --build build/ch32l103
 sh tests/ch32_iap/run.sh
 ```
 
+CI（`.github/workflows/firmware.yml` 的 `ch32v317` 任务）使用固定依赖构建上述两个工程，运行 `tests/ch32_iap/run.sh` 并校验 `probex.json`，打包输出 `ProbeX-CH32V317.zip`（含 `probex.{bin,json,hex}`、`iap.{elf,hex}`、`install_iap.elf`、中英文 README、许可证与 `SHA256SUMS`）。
+
 ## 应用实测（CH32V317 + CH32L103）
 
 应用在启动时校验 RCC 的 144 MHz HCLK，USB 协商为 HS，Vendor 和 CDC 的四个 Bulk 端点均为 512 B。IAP 保持全速，重建的 8 KiB BL 镜像与优化前逐字节一致。应用需要支持 HS 的主机、线缆和集线器。
@@ -46,7 +48,7 @@ USART2 支持 1200 至 4000000 bps，DMA1 通道 6 循环接收、通道 7 分�
 
 ## 接线与身份
 
-- 上游 WCH-LinkE RV 2.11，8.3.4，1a86:8010，86D78F060BB3。RVSWD 接 V317 PA13/PA14，串口 RX 接 PA9，TX 接 PA10。USART1 仅发启动日志，115200 8N1。
+- 上游 WCH-LinkE RV 2.11，8.3.4，1a86:8010，86D78F060BB3。RVSWD 接 V317 PA13/PA14，串口 RX 接 PA9。USART1 仅启用 TX（PA9）发送启动日志，115200 8N1，未初始化 PA10 RX。
 - V317 芯片 ID 0x3173b568，8.3.1，应用 34b7:8003，PX317-DD7BC557，profile 19，CDC 位于 `/dev/cu.usbmodemPX317_DD7BC5572`。IAP 34b7:8317，PX317-IAP-134438912。使用实验 USB 标识，量产前须确认分配。换 USB 插口后重新核对路径。
 - PC0/PC2 分别接 L103 PA13/PA14。V317 USART2 PA2/PA3 分别接 L103 PA10/PA9。三板共地，独立供电，未接目标复位。L103 USB 只供电。L103 单独烧录 build/ch32l103/l103.elf，先确认允许覆盖目标。现场已解除读保护并擦除原程序。测试固件 v1 的 signature 在 0xa28，version 在 0xa24，scratch 在 0x20000000 至 0x200000ff，counter 在 0x20000100。测试按 ELF 重新定位。
 
@@ -94,6 +96,6 @@ python3 tests/ch32v317_recovery.py --path 8.3.1 --image build/ch32v317/probex.bi
 
 - 0.7.1 → IAP → 测试版 0.7.2 → 重新首装及恢复 0.7.1。延迟 500 ms 读应答、只进不写、非法目的地、短帧、乱序、重复、错数据、提前结束、写满及超限均实测。流占用由主机 C 测试覆盖。0/4/8 KiB 扩展的分区和中断写入用模拟 Flash 回放，未做物理断电。原生 macOS 运行 portability 时需适配 Bash、Mach-O 和 timeout，本机适配后通过，跳过 ARM ELF。
 - RVSWD 按[线序参考](https://github.com/ch32-riscv-ug/wch-protocols/blob/main/protocols/link-to-target.ja.md#rvswd-signals)调试。CH32_WIRE_TIMING 开启后以 SysTick 记录 53 个周期的 GPIO 操作，100/500 kHz 实测约 100004/499550 Hz，低高相位中位值分别为 479/481、86/118 个时钟。未用示波器测引脚。并发时偶有 BUSY 或帧错误，仅对 ID 和 DMSTATUS 最多额外读两次，写操作和可能触发 autoexec 的读操作均不重试。
-- L103 ID 0x10310710，CPBR 0，运行 DMSTATUS 0x30c82。共享内核已为 CH32L103 登记 20 KiB SRAM 批量读写上限，并在其恢复时不置位 `resumeack`（`0x382` → `0xc82`）时兼容以运行态判定恢复。运行时只读 DMI，停核后读签名、计数器并保存、测试、恢复 SRAM。两档各重连两次，每轮 CDC 115200 8N1（USART2 支持 1200–1,000,000 bps、8 位数据、1/2 停止位、无/奇/偶校验，受 DTR 控制）并发回环 8192 B，无丢失或错序。覆盖 Vendor OUT 64/128/129/2048 B 与 IN 64 B 的 ZLP。
+- L103 ID 0x10310710，CPBR 0，运行 DMSTATUS 0x30c82。共享内核已为 CH32L103 登记 20 KiB SRAM 批量读写上限，并在其恢复时不置位 `resumeack`（`0x382` → `0xc82`）时兼容以运行态判定恢复。运行时只读 DMI，停核后读签名、计数器并保存、测试、恢复 SRAM。两档各重连两次，每轮 CDC 115200 8N1 并发回环 8192 B，无丢失或错序。覆盖 Vendor OUT 64/128/129/2048 B 与 IN 64 B 的 ZLP。
 - CH32L103DS0 §1.4.26 标明双线调试，参见 [WCH-Link 使用说明](https://img.wch.cn/uploads/file/20250122/1737510981191225.pdf#page=3)。PC2 设浮空输入，以 PC0 尝试单线 100/500 kHz、1/2 MHz 均未获有效响应。默认只公布 RVSWD。CH32_TEST_SDI 仅用于台架，单线读写、模式切换及并发测试待换支持单线的目标验证。
 - 最终实板在第 69 个 60 B 数据包后经 LinkE 复位。两段 BL 整页与首装回读一致，IAP 拒绝单发结束帧。从零重刷成功，复测四轮分别完成 419、398、1079、1087 对 ID/DMSTATUS 并发读取。测试仅使用复位，未隔离三路供电验证冷启动。
