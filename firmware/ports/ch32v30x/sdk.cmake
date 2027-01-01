@@ -37,5 +37,13 @@ string(REPLACE
 if(usb_dcd_patched STREQUAL usb_dcd_code)
     message(FATAL_ERROR "Unexpected CherryUSB port/ch32/ch32hs/usb_dc_usbhs.c IRQ structure")
 endif()
+# Select the PHY mode before the DCD enables the pull-up. IAP builds
+# compile only the original full-speed branch.
+string(REPLACE "USBHS_INT_BUSY_EN | USBHS_HIGH_SPEED;"
+    "USBHS_INT_BUSY_EN | (PROBEX_USB_HS_AVAILABLE() ? USBHS_HIGH_SPEED : USBHS_FULL_SPEED);"
+    usb_dcd_runtime "${usb_dcd_patched}")
+if(usb_dcd_runtime STREQUAL usb_dcd_patched)
+    message(FATAL_ERROR "Unexpected CherryUSB USBHS speed initialization")
+endif()
 set(usb_dcd "${CMAKE_CURRENT_BINARY_DIR}/generated/usb_dc_usbhs.c")
-file(WRITE "${usb_dcd}" "${usb_dcd_patched}")
+file(WRITE "${usb_dcd}" "${usb_dcd_runtime}")

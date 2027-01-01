@@ -69,7 +69,7 @@ ProbeX 把这些能力集成到一台探针上，通过一根 USB 线连接上�
 | [**MCU-Link Base PA6 (LPC55S69 双核)**](firmware/ports/lpc55s69/README.md) | Arm SWD / JTAG、Arm SWO、RISC-V JTAG / cJTAG（OScan1）、Raw JTAG | VTref 电平转换，nRESET、UART、USB 高速 · J3 ISP，BIN / HEX / [UF2](firmware/ports/lpc55s69/uf2/README.md)（OScan1 仅离线验证） |
 | [**Raspberry Pi Pico 1 (RP2040)**](firmware/ports/rp2040/README.zh-CN.md) | Arm SWD / JTAG、RISC-V JTAG / cJTAG、WCH SDI（10 MHz）/ RVSWD（25 MHz） | 固定 3.3 V，nRESET、UART0，USB 全速 · BOOTSEL，独立 UF2 |
 | [**AGM AG32（`AG32VF303` / `VF407` / `VH407`）**](firmware/ports/ag32/README.zh-CN.md)（[快速上手](firmware/ports/ag32/QUICKSTART.zh-CN.md)） | Arm SWD / JTAG、RISC-V JTAG / cJTAG（OScan1，4 MHz）、WCH SDI / RVSWD | 固定 3.3 V，nRESET、UART0，USB 全速 · 片上 2K-LUT FPGA（16 路排针交叉开关 + 免 SDK 改脚，支持 0-LUT GPIO 自动降级），`L48`/`Q32`/`L100` 单文件 `.bin` |
-| [**WCH CH32V317**](firmware/ports/ch32v30x/README.zh-CN.md)（[English](firmware/ports/ch32v30x/README.md)） | WCH RVSWD（100 / 500 kHz + 1 / 2 / 3 / 4 / 6 / 8 / 10 MHz）、USART2 CDC DMA (4 Mbaud) | 固定 3.3 V，144 MHz，应用仅 USB HS（IAP 为 FS） · 8 KiB LZ4 HC SRAM IAP 引导程序（`0x08002000` 应用基址，兼容 LinkE USB IAP 升级） |
+| [**WCH CH32V317**](firmware/ports/ch32v30x/README.zh-CN.md)（[English](firmware/ports/ch32v30x/README.md)） | WCH RVSWD（100 / 500 kHz + 1 / 2 / 3 / 4 / 6 / 8 / 10 MHz）、USART2 CDC DMA (4 Mbaud) | 固定 3.3 V，144 MHz，应用 USB HS/FS（无 HSE 时仅 FS，IAP 为 FS） · 8 KiB LZ4 HC SRAM IAP 引导程序（`0x08002000` 应用基址，兼容 LinkE USB IAP 升级） |
 
 ## 用 Pico 2 做调试器
 

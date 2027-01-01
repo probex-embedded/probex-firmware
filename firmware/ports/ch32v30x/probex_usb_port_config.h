@@ -5,6 +5,8 @@
 #ifndef PROBEX_CH32_USB_PORT_CONFIG_H
 #define PROBEX_CH32_USB_PORT_CONFIG_H
 
+#include "platform.h"
+
 #ifndef PROBER_USB_MANUFACTURER
 #define PROBER_USB_MANUFACTURER "ProbeX"
 #endif
@@ -18,7 +20,7 @@
 #endif
 
 #define CONFIG_USB_HS
-#define PROBEX_USB_HS_ONLY 1
+#define PROBEX_USB_HS_AVAILABLE() platform_has_hse()
 #define CONFIG_USB_ALIGN_SIZE 4
 #define CONFIG_USBDEV_EP_NUM 6
 #define CONFIG_USBDEV_REQUEST_BUFFER_LEN 512

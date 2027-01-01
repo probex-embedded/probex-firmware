@@ -42,10 +42,16 @@ bool platform_init(void)
     log_text(" CODE=224K SRAM=96K\r\n");
     return true;
 }
+bool platform_has_hse(void)
+{
+    /* Use the source selected at boot, even if HSE starts late. */
+    return (RCC->CFGR0 & RCC_PLLSRC) == RCC_PLLSRC_HSE;
+}
+
 void usb_dc_low_level_init(void)
 {
     RCC_USBCLK48MConfig(RCC_USBCLK48MCLKSource_USBPHY);
-    RCC_USBHSPLLCLKConfig(RCC_HSBHSPLLCLKSource_HSE);
+    RCC_USBHSPLLCLKConfig(platform_has_hse() ? RCC_HSBHSPLLCLKSource_HSE : RCC_HSBHSPLLCLKSource_HSI);
     RCC_USBHSConfig(RCC_USBPLL_Div2);
     RCC_USBHSPLLCKREFCLKConfig(RCC_USBHSPLLCKREFCLK_4M);
     RCC_USBHSPHYPLLALIVEcmd(ENABLE);

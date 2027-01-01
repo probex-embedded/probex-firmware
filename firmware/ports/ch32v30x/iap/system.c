@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
-/* Independent 96 MHz HSE system clock setup for the CH32V317 IAP bootloader. */
+/* Independent 96 MHz HSI system clock setup for the CH32V317 IAP bootloader. */
 #include "ch32v30x.h"
 
 uint32_t SystemCoreClock = 96000000U;
@@ -17,19 +17,11 @@ void SystemInit(void)
     RCC->INTR = 0x00FF0000U;
     RCC->CFGR2 = 0x00000000U;
 
-    /* Start 8 MHz HSE and configure D8C PLL x12 -> 96 MHz SYSCLK. */
-    RCC->CTLR |= RCC_HSEON;
-    uint32_t timeout = 0U;
-    while (!(RCC->CTLR & RCC_HSERDY) && ++timeout < HSE_STARTUP_TIMEOUT) {
-    }
-    if (!(RCC->CTLR & RCC_HSERDY)) {
-        SystemCoreClock = HSI_VALUE;
-        return;
-    }
-
+    /* Bypass the HSI /2 divider and configure D8C PLL x12 -> 96 MHz SYSCLK. */
+    EXTEN->EXTEN_CTR |= EXTEN_PLL_HSI_PRE;
     RCC->CFGR0 |= RCC_HPRE_DIV1 | RCC_PPRE2_DIV1 | RCC_PPRE1_DIV2;
     RCC->CFGR0 &= ~(RCC_PLLSRC | RCC_PLLXTPRE | RCC_PLLMULL);
-    RCC->CFGR0 |= RCC_PLLSRC_HSE | RCC_PLLXTPRE_HSE | RCC_PLLMULL12_EXTEN;
+    RCC->CFGR0 |= RCC_PLLSRC_HSI_Div2 | RCC_PLLMULL12_EXTEN;
 
     RCC->CTLR |= RCC_PLLON;
     while (!(RCC->CTLR & RCC_PLLRDY)) {

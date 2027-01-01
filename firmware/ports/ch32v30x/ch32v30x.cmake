@@ -48,6 +48,7 @@ configure_file(${port}/flash.ld.in ${ld} @ONLY)
 set_target_properties(probex PROPERTIES SUFFIX ".elf" LINK_DEPENDS "${ld}")
 target_compile_options(probex PRIVATE ${arch} -std=gnu11 -Os -g -ffunction-sections -fdata-sections)
 target_link_options(probex PRIVATE ${arch} -nostartfiles -T${ld} -Wl,--gc-sections,-Map=probex.map
+    -Wl,--wrap=usbd_get_port_speed,--wrap=usbd_ep_start_read
     -Wl,--wrap=usbd_event_reset_handler,--wrap=usbd_event_ep0_setup_complete_handler)
 target_include_directories(probex PRIVATE ${port} ${gen} ${PROBEX_CORE_INCLUDE_DIRS}
     ${usb}/common ${usb}/core ${usb}/class/cdc ${usb}/osal ${usb}/port/ch32/ch32hs

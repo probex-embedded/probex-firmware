@@ -108,7 +108,6 @@ USB_NOCACHE_RAM_SECTION USB_MEM_ALIGNX static uint8_t s_device_descriptor[sizeof
     LOG_CONFIG(name, init, mps)
 
 DEFINE_CONFIG(s_config_descriptor_hs, USB_CONFIG_DESCRIPTOR_INIT, PROBER_USB_PACKET_SIZE_HS);
-#ifndef PROBEX_USB_HS_ONLY
 DEFINE_CONFIG(s_config_descriptor_fs, USB_CONFIG_DESCRIPTOR_INIT, PROBER_USB_PACKET_SIZE_FS);
 DEFINE_CONFIG(s_other_speed_descriptor_hs, USB_OTHER_SPEED_CONFIG_DESCRIPTOR_INIT, PROBER_USB_PACKET_SIZE_FS);
 DEFINE_CONFIG(s_other_speed_descriptor_fs, USB_OTHER_SPEED_CONFIG_DESCRIPTOR_INIT, PROBER_USB_PACKET_SIZE_HS);
@@ -117,6 +116,8 @@ static const uint8_t s_device_qualifier_descriptor[] = {
     USB_DEVICE_QUALIFIER_DESCRIPTOR_INIT(USB_2_0, 0xEF, 0x02, 0x01, 0x01),
 };
 
+#ifndef PROBEX_USB_HS_AVAILABLE
+#define PROBEX_USB_HS_AVAILABLE() true
 #endif
 
 #define UID_MAX_WORDS 4U
@@ -194,36 +195,23 @@ static const uint8_t *device_descriptor_callback(uint8_t speed)
 
 static const uint8_t *config_descriptor_callback(uint8_t speed)
 {
-#ifdef PROBEX_USB_HS_ONLY
-    (void)speed;
-    return SELECT_CONFIG(s_config_descriptor_hs);
-#else
     return (speed == USB_SPEED_HIGH) ? SELECT_CONFIG(s_config_descriptor_hs)
                                      : SELECT_CONFIG(s_config_descriptor_fs);
-#endif
 }
 
-#ifdef PROBEX_USB_HS_ONLY
-// CherryUSB calls these callbacks unconditionally for descriptor requests.
-static const uint8_t *unsupported_speed_descriptor(uint8_t speed)
-{
-    (void)speed;
-    return NULL;
-}
-#else
 static const uint8_t *device_qualifier_descriptor_callback(uint8_t speed)
 {
     (void)speed;
-    return s_device_qualifier_descriptor;
+    return PROBEX_USB_HS_AVAILABLE() ? s_device_qualifier_descriptor : NULL;
 }
 
 static const uint8_t *other_speed_descriptor_callback(uint8_t speed)
 {
+    if (!PROBEX_USB_HS_AVAILABLE())
+        return NULL;
     return (speed == USB_SPEED_HIGH) ? SELECT_CONFIG(s_other_speed_descriptor_hs)
                                      : SELECT_CONFIG(s_other_speed_descriptor_fs);
 }
-
-#endif
 
 static const char *string_descriptor_callback(uint8_t speed, uint8_t index)
 {
@@ -243,13 +231,8 @@ static const char *string_descriptor_callback(uint8_t speed, uint8_t index)
 const struct usb_descriptor probex_usb_descriptor = {
     .device_descriptor_callback = device_descriptor_callback,
     .config_descriptor_callback = config_descriptor_callback,
-#ifdef PROBEX_USB_HS_ONLY
-    .device_quality_descriptor_callback = unsupported_speed_descriptor,
-    .other_speed_descriptor_callback = unsupported_speed_descriptor,
-#else
     .device_quality_descriptor_callback = device_qualifier_descriptor_callback,
     .other_speed_descriptor_callback = other_speed_descriptor_callback,
-#endif
     .string_descriptor_callback = string_descriptor_callback,
     .msosv2_descriptor = &s_msosv2_descriptor,
     .bos_descriptor = &s_bos_descriptor,

@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from ch32_iap import APP, identify, request, wait
 
 
-def test(dev, uart, elf):
+def test(dev, uart, elf, expected_speed=None):
     def rv(op, b=b""):
         return request(dev, op, b, tunnel=1)
 
@@ -39,15 +39,26 @@ def test(dev, uart, elf):
     def stats():
         return struct.unpack("<11I", request(dev, 12))
 
+    # A smaller image can leave the previous signature and version in Flash.
+    # Verify the linked code before using ELF addresses for scratch writes.
+    code = next(seg for seg in elf.iter_segments()
+                if seg["p_type"] == "PT_LOAD" and seg["p_paddr"] == 0 and seg["p_flags"] & 1)
+    expected = code.data()
+    assert expected
+    checked_code = False
+
     identify(dev)
-    assert dev.speed == 3  # libusb HIGH
+    speed = {2: "fs", 3: "hs"}[dev.speed]  # libusb FULL / HIGH
+    if expected_speed:
+        assert speed == expected_speed, (speed, expected_speed)
+    print("USB", speed.upper())
     bulk = [
         ep.wMaxPacketSize
         for intf in dev.get_active_configuration()
         for ep in intf
         if ep.bmAttributes == 2
     ]
-    assert bulk == [512] * 4
+    assert bulk == [512 if speed == "hs" else 64] * 4, bulk
     for dest in (b"", b"\1", b"\2", b"\xff"):
         request(dev, 10, dest, status=13)
     request(dev, 10, b"\3\0", status=9)
@@ -94,6 +105,12 @@ def test(dev, uart, elf):
                 for _ in range(2):
                     rv(8)
                     try:
+                        if not checked_code:
+                            for addr in range(0, len(expected), 256):
+                                chunk = expected[addr : addr + 256]
+                                if memory(addr, len(chunk), 1) != chunk:
+                                    raise ValueError(f"L103 ELF mismatch at block {addr:#x}")
+                            checked_code = True
                         assert memory(sym("signature")["st_value"]) == struct.pack(
                             "<I", 0x4C313033
                         )
@@ -136,6 +153,7 @@ def test(dev, uart, elf):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--path", required=True)
+    parser.add_argument("--expect-speed", choices=("hs", "fs"))
     parser.add_argument("elf", type=Path)
     args = parser.parse_args()
     if not __debug__:
@@ -153,4 +171,4 @@ if __name__ == "__main__":
     with args.elf.open("rb") as f, serial.Serial(
         ports[0], 115200, timeout=3, write_timeout=3
     ) as uart:
-        test(dev, uart, ELFFile(f))
+        test(dev, uart, ELFFile(f), args.expect_speed)

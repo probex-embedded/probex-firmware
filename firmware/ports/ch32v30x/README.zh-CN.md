@@ -29,7 +29,7 @@ CI（`.github/workflows/firmware.yml` 的 `ch32v317` 任务）使用固定依赖
 
 ## 应用实测（CH32V317 + CH32L103）
 
-应用在启动时校验 RCC 的 144 MHz HCLK，USB 协商为 HS，Vendor 和 CDC 的四个 Bulk 端点均为 512 B。IAP 保持全速，重建的 8 KiB BL 镜像与优化前逐字节一致。应用需要支持 HS 的主机、线缆和集线器。
+此前实测中，应用在启动时校验 RCC 的 144 MHz HCLK，USB 协商为 HS，Vendor 和 CDC 的四个 Bulk 端点均为 512 B。IAP 保持全速，重建的 8 KiB BL 镜像与优化前逐字节一致。
 
 RVSWD 支持 100 / 500 kHz 和 1 / 2 / 3 / 4 / 6 / 8 / 10 MHz 档。短帧只在四处换向，3 MHz 起用定周期汇编收发数据，换向和 ACK 单独计时。10 MHz 是名义档位，32 位接收段的 SysTick 计数约 477 周期（含测量开销，约 9.7 MHz），未用示波器测引脚。CH32_WIRE_TIMING 记录普通位的 edges 和高速数据段的 payload_cycles。仅对已识别的 L103 在普通应答、2 MHz 及以上档位启用每组最多 32 B 的 SRAM 状态检查，仍逐帧检查 ACK。
 
@@ -54,7 +54,9 @@ USART2 支持 1200 至 4000000 bps，DMA1 通道 6 循环接收、通道 7 分�
 
 ## 布局与首装
 
-8 MHz HSE，应用为 144 MHz、仅 USB HS（独立使用 `ports/ch32v30x/startup.S` 与 `system.c`），IAP 保持 96 MHz 和 USB FS（独立使用 `ports/ch32v30x/iap/startup.S` 与 `iap/system.c`），DMA 缓冲区按 4 字节对齐。按 CH32FV2x_V3xRM 的 OBR[9:7]，实测 0x03fffd7c，模式 010，CODE 224 KiB，SRAM 96 KiB。工具显示的 288 KiB 不作为可执行区上限。配置不符时停机，没有选项字节写入路径。
+应用启动时探测 8 MHz HSE。若 HSE 就绪，USB 2.0 优先协商 HS，可回退到 FS。若等待超时，系统 PLL 和 USB PHY PLL 均改用 8 MHz HSI，应用仅启用 FS。Vendor 和 CDC 的 Bulk 端点最大包长为 HS 512 B、FS 64 B。应用运行频率为 144 MHz。IAP 的系统 PLL 和 USB PHY PLL 始终使用 8 MHz HSI，运行频率为 96 MHz，且仅启用 FS。DMA 缓冲区按 4 字节对齐。
+
+按 CH32FV2x_V3xRM 的 OBR[9:7]，实测 0x03fffd7c，模式 010，CODE 224 KiB，SRAM 96 KiB。工具显示的 288 KiB 不作为可执行区上限。配置不符时停机，没有选项字节写入路径。
 
 引导程序固定占用前 8 KiB（`[0x08000000, 0x08002000)`），应用独占中间 212 KiB（`[0x08002000, 0x08037000)`），末页 4 KiB（`0x08037000`）存放启动记录。
 
@@ -91,6 +93,8 @@ python3 tests/ch32v317_smoke.py --path 8.3.1 build/ch32l103/l103.elf
 # 破坏性恢复测试会写满应用区，最后从指定镜像恢复
 python3 tests/ch32v317_recovery.py --path 8.3.1 --image build/ch32v317/probex.bin
 ```
+
+冒烟测试需传入与 L103 当前固件匹配的 ELF。脚本在写入测试用 SRAM 前会比对 ELF 可执行段与靶机 Flash。可加 `--expect-speed hs` 或 `--expect-speed fs` 指定预期 USB 速率。
 
 保留同目录的 probex.json。主机核对身份、版本、分区及 SHA-256，BL 校验 Flash 与传输内容并提交 CRC32。无签名认证，只使用可信构建。沿用 [LinkE IAP 分包](https://github.com/ch32-riscv-ug/wch-protocols/blob/main/protocols/pc-to-link.ja.md#iap-frame)，只访问 V317。仅在请求进入且尚未开始写入时可用 `--exit` 代替 `--image ...`，主机先用 V317 私有控制请求 0xc0/0x31 查询。失败后重新从头发送。
 

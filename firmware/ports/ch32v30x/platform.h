@@ -2,6 +2,7 @@
 #pragma once
 #include <stdbool.h>
 bool platform_init(void);
+bool platform_has_hse(void);
 bool uart_tx_quiet(void);
 void log_text(const char *text);
 

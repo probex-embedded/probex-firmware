@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-This port brings the ProbeX V2.0 firmware core (`PROBEX_PORT=ch32v30x`, board `ch32v317`, `profile` ID `19`) and a self-hosted WCH-Link-compatible USB IAP bootloader to WCH **CH32V317**. It exposes WCH two-wire **RVSWD** (100 / 500 kHz and 1 / 2 / 3 / 4 / 6 / 8 / 10 MHz) and a **USART2 CDC ACM** DMA bridge over USB High Speed (HS only, 512 B bulk packets, `2,040 B` max ProbeX wire payload). Arm, 4-wire JTAG, cJTAG, `nRESET`, VTref sensing, and status LEDs are disabled.
+This port brings the ProbeX V2.0 firmware core (`PROBEX_PORT=ch32v30x`, board `ch32v317`, `profile` ID `19`) and a self-hosted WCH-Link-compatible USB IAP bootloader to WCH **CH32V317**. It exposes WCH two-wire **RVSWD** (100 / 500 kHz and 1 / 2 / 3 / 4 / 6 / 8 / 10 MHz) and a **USART2 CDC ACM** DMA bridge over USB 2.0 (512 B HS or 64 B FS bulk packets, `2,040 B` max ProbeX wire payload). Arm, 4-wire JTAG, cJTAG, `nRESET`, VTref sensing, and status LEDs are disabled.
 
 The 8 KiB LZ4 HC SRAM bootloader was verified on commit `671669e` (earlier split-Flash bench measurements on `6549c37`) with repository version `0.7.1` and WCH GCC 15.2. Commit `18e20dd` splits the bootloader and application into standalone CMake projects, switches external dependencies to `openwch/ch32v307` (`8b3699d9`) and mainline `cherry-embedded/CherryUSB` `v1.6.1` (`c9625ffa`, last mainline release carrying `port/ch32/ch32hs/usb_dc_usbhs.c`), and patches a generated copy of `usb_dc_usbhs.c` in `sdk.cmake` to defer clearing `INT_FG` until the end of each IRQ branch.
 
@@ -59,7 +59,9 @@ Bench identities:
 
 ## Memory Layout and First Installation
 
-Clocking: 8 MHz HSE, 144 MHz application (`ports/ch32v30x/startup.S`, `system.c`) with HS only, 96 MHz IAP (`ports/ch32v30x/iap/startup.S`, `iap/system.c`) with FS and 4-byte aligned DMA buffers. Per `CH32FV2x_V3xRM` `OBR[9:7]` (`RAM_CODE_MOD`), the tested board reports `OBR=0x03fffd7c`, mode `010` (**224 KiB CODE / 96 KiB SRAM**). The 288 KiB size reported by flashing tools is not treated as executable CODE. On layout mismatch, firmware halts without modifying option bytes.
+At startup the application checks for an 8 MHz HSE. If ready, the USBHS controller negotiates HS with FS fallback. On timeout, both PLLs use the 8 MHz HSI and the application offers FS only. The application runs at 144 MHz. The IAP always uses the 8 MHz HSI for both PLLs, runs at 96 MHz, and offers FS only. DMA buffers are 4-byte aligned.
+
+Per `CH32FV2x_V3xRM` `OBR[9:7]` (`RAM_CODE_MOD`), the tested board reports `OBR=0x03fffd7c`, mode `010` (**224 KiB CODE / 96 KiB SRAM**). The 288 KiB size reported by flashing tools is not treated as executable CODE. On layout mismatch, firmware halts without modifying option bytes.
 
 The bootloader fits entirely in the first 8 KiB (`[0x08000000, 0x08002000)`), leaving the full 212 KiB (`[0x08002000, 0x08037000)`) for the application and the last 4 KiB page (`0x08037000`) for boot metadata.
 
@@ -100,6 +102,8 @@ python3 tests/ch32v317_smoke.py --path 8.3.1 build/ch32l103/l103.elf
 # Destructive recovery test fills the application region and restores the given image at the end
 python3 tests/ch32v317_recovery.py --path 8.3.1 --image build/ch32v317/probex.bin
 ```
+
+Pass the ELF matching the running L103 image. The smoke test compares the executable segment against target Flash before writing scratch RAM. Use `--expect-speed hs` or `--expect-speed fs` to require a specific USB speed.
 
 Keep `probex.json` next to `probex.bin`. `scripts/ch32_iap.py` checks board identity, `profile` ID, version, layout limit, and SHA-256 before entering IAP via `Control 0x0A` (`destination=3`), then streams [LinkE-compatible IAP frames](https://github.com/ch32-riscv-ug/wch-protocols/blob/main/protocols/pc-to-link.ja.md#iap-frame) over Bulk EP `0x02`/`0x82` (`0x81` START, `0x80` WRITE, `0x82` VERIFY, `0x83` END) strictly to the selected USB physical path. The bootloader verifies every programmed byte and commits a CRC32 metadata record. Images are not cryptographically signed; flash only trusted builds.
 
