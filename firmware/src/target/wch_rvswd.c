@@ -33,12 +33,16 @@ static inline bool wch_chip_id_matches_zero_ack(uint32_t chip_id)
     return chip_id == 0x035e0631U; /* CH32X035F8U6 */
 }
 
-#if defined(PROBEX_WCH_PIO)
+#if defined(PROBEX_WCH_PIO) || defined(PROBEX_WCH_DIRECT_SHORT)
 static probex_status_t rvswd_phased_exchange(uint8_t address, uint16_t header, uint32_t write_data,
                                             bool write, wch_rvswd_capture_t *capture)
 {
     (void)address;
+#ifdef PROBEX_WCH_DIRECT_SHORT
+    return probex_wch_rvswd_short((uint8_t)header, write_data, s_release_read_early, capture);
+#else
     return probex_wch_rvswd_pio_short((uint8_t)header, write_data, s_release_read_early, capture);
+#endif
 }
 #elif !defined(PROBEX_WCH_PACKED_RVSWD)
 static PROBEX_SCAN_SHARED_RAMFUNC void put_wire_value(uint8_t *symbols, unsigned bits, uint32_t value)
@@ -258,7 +262,7 @@ static probex_status_t rvswd_attach(uint32_t clock_hz, bool long_frame, bool nar
     if (status != PROBER_STATUS_OK)
         return status;
     s_long_frame = long_frame;
-#if !defined(PROBEX_WCH_PACKED_RVSWD) && !defined(PROBEX_WCH_PIO)
+#if !defined(PROBEX_WCH_PACKED_RVSWD) && !defined(PROBEX_WCH_PIO) && !defined(PROBEX_WCH_DIRECT_SHORT)
     if (long_frame) {
         status = probex_wch_rvswd_run(NULL, 100U, true, NULL, NULL);
         if (status == PROBER_STATUS_OK)

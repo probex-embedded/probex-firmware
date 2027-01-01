@@ -102,7 +102,7 @@ USB 计时诊断默认关闭。构建时用 `-DPROBEX_USB_STOP_TRACE=ON` 开启�
 | [**MCU-Link Base PA6 (LPC55S69 双核)**](ports/lpc55s69/README.md) | Arm SWD / JTAG、Arm SWO、RISC-V JTAG / cJTAG（OScan1）、Raw JTAG | VTref 电平转换，nRESET、UART、USB 高速 | J3 ISP，BIN / HEX / [UF2](ports/lpc55s69/uf2/README.md)（OScan1 仅离线验证） |
 | [**Raspberry Pi Pico 1 (RP2040)**](ports/rp2040/README.zh-CN.md) | Arm SWD / JTAG、RISC-V JTAG / cJTAG、WCH SDI（10 MHz）/ RVSWD（25 MHz） | 固定 3.3 V，nRESET、UART0，USB 全速 | BOOTSEL，独立 UF2 |
 | [**AGM AG32（`AG32VF303` / `VF407` / `VH407` L100, TCX 48/32-pin）**](ports/ag32/QUICKSTART.zh-CN.md) | Arm SWD / JTAG、RISC-V JTAG / cJTAG（OScan1，4 MHz）、WCH SDI / RVSWD | 固定 3.3 V，nRESET、UART0，USB 全速，旧版 8 脚 / **16 脚排针交叉开关 + 免 SDK 改脚与 DAP 烧录** + 0-LUT 降级 | 单文件 `.bin`（`L48`/`Q32`/`L100`，内嵌 FPGA 比特流） |
-| [**WCH CH32V317**](ports/ch32v30x/README.zh-CN.md) | WCH RVSWD（100 / 500 kHz；`PC0`/`PC2`） | 固定 3.3 V，USART2 CDC（`PA2`/`PA3`），USB 全速（USBHS PHY 全速模式），不含 Arm / JTAG / cJTAG / nRESET | 8 KiB LZ4 HC SRAM IAP 引导程序 + `.bin` OTA（`0x08002000`） |
+| [**WCH CH32V317**](ports/ch32v30x/README.zh-CN.md) | WCH RVSWD（100 / 500 kHz + 1 / 2 / 3 / 4 / 6 / 8 / 10 MHz；`PC0`/`PC2`） | 固定 3.3 V，USART2 CDC DMA（4 Mbaud，`PA2`/`PA3`），144 MHz，应用仅 USB HS（IAP 为 FS），不含 Arm / JTAG / cJTAG / nRESET | 8 KiB LZ4 HC SRAM IAP 引导程序 + `.bin` OTA（`0x08002000`） |
 
 **Pico 2 是 ProbeX 首款 USB 全速探针。** 在 STM32F103ZET6 上用 30 MHz 时钟连续读写 SRAM，每次传 4 KiB，同时保留两个请求。计入 USB 往返后，SWD 读写分别达到 **1.069 和 0.881 MB/s**，JTAG 为 **1.069 和 0.880 MB/s**。
 

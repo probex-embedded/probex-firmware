@@ -102,7 +102,7 @@ For USB timing diagnostics, build with `-DPROBEX_USB_STOP_TRACE=ON` (off by defa
 | [**MCU-Link Base PA6 (dual-core LPC55S69)**](ports/lpc55s69/README.md) | Arm SWD / JTAG, Arm SWO, RISC-V JTAG / cJTAG (OScan1), Raw JTAG | VTref level shifting, nRESET, UART, USB HS | J3 ISP, BIN / HEX / [UF2](ports/lpc55s69/uf2/README.md) (OScan1 tested offline) |
 | [**Raspberry Pi Pico 1 (RP2040)**](ports/rp2040/README.md) | Arm SWD / JTAG, RISC-V JTAG / cJTAG, WCH SDI (10 MHz) / RVSWD (25 MHz) | Fixed 3.3 V, nRESET, UART0, USB Full Speed | BOOTSEL, standalone UF2 |
 | [**AGM AG32 (`AG32VF303` / `VF407` / `VH407` L100, TCX 48/32-pin)**](ports/ag32/QUICKSTART.md) | Arm SWD / JTAG, RISC-V JTAG / cJTAG (OScan1, 4 MHz), WCH SDI / RVSWD | Fixed 3.3 V, nRESET, UART0, USB Full Speed, 8-pad legacy / **16-pad header crossbar + zero-SDK remap & DAP flash** + 0-LUT fallback | Single-file `.bin` (`L48` / `Q32` / `L100`, embedded FPGA bitstream) |
-| [**WCH CH32V317**](ports/ch32v30x/README.md) | WCH RVSWD (100 / 500 kHz; `PC0`/`PC2`) | Fixed 3.3 V, USART2 CDC (`PA2`/`PA3`), USB Full Speed (USBHS PHY in FS mode), no Arm / JTAG / cJTAG / nRESET | 8 KiB LZ4 HC SRAM IAP bootloader + `.bin` OTA (`0x08002000`) |
+| [**WCH CH32V317**](ports/ch32v30x/README.md) | WCH RVSWD (100 / 500 kHz + 1 / 2 / 3 / 4 / 6 / 8 / 10 MHz; `PC0`/`PC2`) | Fixed 3.3 V, USART2 CDC DMA (4 Mbaud, `PA2`/`PA3`), 144 MHz, USB HS only (IAP FS), no Arm / JTAG / cJTAG / nRESET | 8 KiB LZ4 HC SRAM IAP bootloader + `.bin` OTA (`0x08002000`) |
 
 **Pico 2 is the first ProbeX board with USB Full Speed.** At 30 MHz, two queued 4 KiB transfers to STM32F103ZET6 SRAM reached **1.069 MB/s read and 0.881 MB/s write** over SWD, including USB. JTAG reached **1.069 MB/s read and 0.880 MB/s write**.
 

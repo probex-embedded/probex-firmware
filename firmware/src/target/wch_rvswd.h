@@ -160,6 +160,9 @@ probex_status_t probex_wch_rvswd_pio_batch(uint8_t header, bool early, bool pull
 /* The PIO engine packs the short frame directly. The caller checks the reply. */
 probex_status_t probex_wch_rvswd_pio_short(uint8_t header, uint32_t data, bool early,
                                             wch_rvswd_capture_t *capture);
+#elif defined(PROBEX_WCH_DIRECT_SHORT)
+probex_status_t probex_wch_rvswd_short(uint8_t header, uint32_t data, bool early,
+                                      wch_rvswd_capture_t *capture);
 #else
 /* With symbols absent this emits wake clocks with SWDIO held high.
  * HDMA delivers the native-endian payload and the following wire byte. */

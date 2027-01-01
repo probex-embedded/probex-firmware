@@ -8,6 +8,7 @@
 
 #ifdef CH32_WIRE_TIMING
 volatile unsigned edges[2][53][2];
+volatile unsigned payload_cycles[2];
 #define TRACE_EDGE(i, phase, t) (edges[tick < 500][i][phase] = (t))
 #else
 #define TRACE_EDGE(i, phase, t) ((void)0)
@@ -15,8 +16,8 @@ volatile unsigned edges[2][53][2];
 enum mode { FREE, SINGLE, DUAL };
 static volatile enum mode owner;
 static unsigned tick;
-static bool narrow;
-enum { IO = 1, CLK = 4, INPUT = 4, OUTPUT = 3, CLOCK_OUT = 3 };
+static bool narrow, l103;
+enum { IO = 1, CLK = 4, INPUT = 4, PULL = 8, OUTPUT = 1, CLOCK_OUT = 1 };
 static inline unsigned now(void)
 {
     return probex_pal_cycles32_now();
@@ -60,6 +61,7 @@ static probex_status_t acquire(enum mode mode, unsigned hz)
 probex_status_t probex_wch_rvswd_start(uint32_t hz, bool early)
 {
     narrow = early;
+    l103 = false;
     if (!wch_rvswd_clock_supported(hz))
         return PROBER_STATUS_INVALID_ARGUMENT;
     probex_status_t st = acquire(DUAL, hz);
@@ -85,76 +87,269 @@ void probex_wch_rvswd_stop(void)
     if (owner == DUAL)
         probex_board_debug_pins_release();
 }
-probex_status_t probex_wch_rvswd_run(const uint8_t *s, unsigned count, bool stop, const uint32_t *word,
-                                     wch_rvswd_capture_t *reply)
+// Short frames always enter and leave with SWIO driven and SWCLK low.
+// Schedule data bits from absolute deadlines. Give turnaround its own low
+// phase so a direction change never shortens the target's settling time.
+typedef struct {
+    unsigned period, half, sample, next;
+#ifdef CH32_WIRE_TIMING
+    unsigned index;
+#endif
+} wire_t;
+
+static inline void fall(wire_t *w)
 {
-    if (!s || count != 52 || !stop || !reply)
-        return PROBER_STATUS_INVALID_ARGUMENT;
-    if (owner != DUAL)
-        return PROBER_STATUS_NOT_CONFIGURED;
-    unsigned half = tick / 2, data = 0, tail = 0;
+    wait_until(w->next);
+    GPIOC->BCR = CLK;
+    TRACE_EDGE(w->index, 0, now());
+}
+static inline void rise(wire_t *w)
+{
+    wait_until(w->next + w->half);
+    GPIOC->BSHR = CLK;
+#ifdef CH32_WIRE_TIMING
+    TRACE_EDGE(w->index, 1, now());
+    w->index++;
+#endif
+    w->next += w->period;
+}
+static inline void transmit(wire_t *w, unsigned value, unsigned bits)
+{
+    value <<= 32 - bits;
+    do {
+        unsigned level = value >> 31;
+        fall(w);
+        __asm__ volatile(".rept 8; nop; .endr");
+        GPIOC->BSHR = level | ((level ^ 1U) << 16);
+        rise(w);
+        value <<= 1;
+    } while (--bits);
+}
+static inline unsigned receive(wire_t *w, unsigned bits)
+{
+    unsigned value = 0;
+    do {
+        fall(w);
+        rise(w);
+        wait_until(w->next - w->half + w->sample);
+        value = (value << 1) | high();
+    } while (--bits);
+    return value;
+}
+
+// Consume the first clock of a new phase. Preload the latch before driving.
+static inline void turn(wire_t *w, unsigned cfg, unsigned level)
+{
+    fall(w);
+    wait_until(now() + 16);
+    if ((cfg & 15U) == OUTPUT)
+        GPIOC->BSHR = level | ((level ^ 1U) << 16);
+    GPIOC->CFGLR = cfg;
+    // Select the weak pull-up only after the output driver is off.
+    if ((cfg & 15U) == PULL)
+        GPIOC->BSHR = IO;
+    unsigned settle = w->half < 54 ? 54 : w->half;
+    w->next = now() + settle - w->half;
+    rise(w);
+}
+
+// PC2 clock, PC0 data. BCR falls before BSHR changes data. Each MSB
+// selects either bit 0 (set) or bit 16 (clear) with no data-dependent branch.
+// clang-format off
+#define PAD(n) ".rept " #n "; nop; .endr; "
+#define TX_BITS(lo, hi) \
+    __asm__ volatile(".option push; .option norvc; .balign 4; " \
+        "1: sw %[clk],20(%[port]); srai t0,%[v],31; and t0,t0,%[mask]; " \
+        "xor t0,t0,%[reset]; sw t0,16(%[port]); " PAD(lo) \
+        "sw %[clk],16(%[port]); slli %[v],%[v],1; addi %[n],%[n],-1; " PAD(hi) \
+        "bnez %[n],1b; .option pop" \
+        : [v] "+&r"(value), [n] "+&r"(bits) \
+        : [port] "r"(GPIOC), [clk] "r"(CLK), [mask] "r"(0x10001U), [reset] "r"(0x10000U) \
+        : "t0", "memory")
+#define RX_BITS(lo, hi) \
+    __asm__ volatile(".option push; .option norvc; .balign 4; " \
+        "1: sw %[clk],20(%[port]); slli %[v],%[v],1; " PAD(lo) \
+        "sw %[clk],16(%[port]); addi %[n],%[n],-1; " PAD(hi) \
+        "lw t0,8(%[port]); andi t0,t0,1; or %[v],%[v],t0; " \
+        "bnez %[n],1b; .option pop" \
+        : [v] "+&r"(value), [n] "+&r"(bits) \
+        : [port] "r"(GPIOC), [clk] "r"(CLK) : "t0", "memory")
+// clang-format on
+static __attribute__((noinline)) void fast_tx(unsigned value, unsigned period, unsigned bits)
+{
+#ifdef CH32_WIRE_TIMING
+    unsigned count = bits, t = now();
+#endif
+    switch (period) {
+    case 48:
+        TX_BITS(17, 20);
+        break;
+    case 36:
+        TX_BITS(11, 14);
+        break;
+    case 24:
+        TX_BITS(5, 8);
+        break;
+    case 18:
+        TX_BITS(2, 5);
+        break;
+    default: // 10 MHz nominal, 15 core cycles per bit
+        TX_BITS(0, 4);
+        break;
+    }
+#ifdef CH32_WIRE_TIMING
+    if (count == 32)
+        payload_cycles[0] = now() - t;
+#endif
+}
+static unsigned fast_rx(unsigned bits, unsigned period)
+{
+    unsigned value = 0;
+#ifdef CH32_WIRE_TIMING
+    unsigned count = bits, t = now();
+#endif
+    switch (period) {
+    case 48:
+        RX_BITS(21, 15);
+        break;
+    case 36:
+        RX_BITS(15, 9);
+        break;
+    case 24:
+        RX_BITS(9, 3);
+        break;
+    case 18:
+        RX_BITS(5, 0);
+        break;
+    default: // 10 MHz nominal
+        RX_BITS(2, 0);
+        break;
+    }
+#ifdef CH32_WIRE_TIMING
+    if (count == 32)
+        payload_cycles[1] = now() - t;
+#endif
+    return value;
+}
+
+// The target needs more time to release SWIO for ACK than for data.
+static inline void status_timing(wire_t *w)
+{
+    if (tick < 144) {
+        w->next = now() + 72;
+        w->period = 144;
+        w->half = 72;
+        w->sample = 46;
+    }
+}
+
+probex_status_t probex_wch_rvswd_short(uint8_t header, uint32_t data, bool early,
+                                       wch_rvswd_capture_t *reply)
+{
+    // L103 needs the prefix released one slot early at MHz rates.
+    // The common attach retry still toggles the selected handoff.
+    if (tick <= 144 && !narrow)
+        early = !early;
+    const bool write = header & 1U;
+    const unsigned prefix = ((unsigned)header << 1) | __builtin_parity(header);
+    const unsigned parity = __builtin_parity(data);
+    const unsigned phase = tick < 72 ? 72 : tick;
+    const unsigned half = phase / 2;
+    wire_t w = {.period = phase, .half = half, .sample = narrow ? half / 8 : half / 2};
     uint32_t irq = probex_pal_irq_lock();
+    if (owner != DUAL || probex_usb_protocol_reset_pending()) {
+        probex_pal_irq_unlock(irq);
+        return PROBER_STATUS_CANCELLED;
+    }
+    bool paused = uart_tx_quiet();
+    const unsigned output = GPIOC->CFGLR;
+    const unsigned input = (output & ~15U) | PULL;
     GPIOC->BSHR = CLK;
     wait_until(now() + tick);
     GPIOC->BCR = IO;
-    wait_until(now() + 2 * tick);
-    // Falling edge precedes direction changes. Add a low stop bit before STOP.
-    unsigned next = now() + half;
-    for (unsigned i = 0; i <= count; i++) {
-        unsigned v = i == count ? 0 : s[i];
-        if (v == WCH_RVSWD_PAYLOAD_BIT)
-            v = (*word >> (45 - i)) & 1;
-        if (owner != DUAL || probex_usb_protocol_reset_pending()) {
-            probex_board_debug_pins_release();
-            probex_pal_irq_unlock(irq);
-            return PROBER_STATUS_CANCELLED;
+    w.next = now() + 2 * tick;
+    if (tick < 72) {
+        wait_until(w.next);
+        fast_tx(prefix << 23, tick, 9);
+#ifdef CH32_WIRE_TIMING
+        w.index += 9;
+#endif
+        w.next = now() + half;
+    } else
+        transmit(&w, prefix, 9);
+    turn(&w, input, 0);
+    receive(&w, 2);
+    turn(&w, output, 0);
+    unsigned payload = 0, tail;
+    if (write) {
+        transmit(&w, 1, 1);
+        if (tick < 72) {
+            wait_until(w.next);
+            fast_tx(data, tick, 32);
+#ifdef CH32_WIRE_TIMING
+            w.index += 32;
+#endif
+            w.next = now() + half;
+        } else
+            transmit(&w, data, 32);
+        transmit(&w, parity, 1);
+        turn(&w, input, parity);
+        status_timing(&w);
+        tail = receive(&w, 2);
+    } else {
+        if (!early)
+            transmit(&w, 1, 1);
+        turn(&w, input, !early);
+        if (!early) {
+            wait_until(w.next - half + w.sample);
+            payload = high();
         }
-        wait_until(next);
-        GPIOC->BCR = CLK;
-        unsigned start = now();
-        TRACE_EDGE(i, 0, start);
-        wait_until(start + 12);
-        if (v == WCH_RVSWD_RELEASE)
-            pins(INPUT, CLOCK_OUT);
-        else {
-            if (v)
-                GPIOC->BSHR = IO;
-            else
-                GPIOC->BCR = IO;
-            pins(OUTPUT, CLOCK_OUT);
-        }
-        // Service USART2 during low phases without stretching the sampling window.
-        if (!(i % 3))
-            service_uart();
-        wait_until(next + half);
-        GPIOC->BSHR = CLK;
-        unsigned edge = now();
-        TRACE_EDGE(i, 1, edge);
-        if (i >= 14 && i < 50) {
-            wait_until(edge + (narrow ? half / 8 : half / 2));
-            if (i < 46)
-                data = (data << 1) | high();
-            else
-                tail = (tail << 1) | high();
-        }
-        next += tick;
-        // Preserve an adequate high phase if UART service extended the low phase.
-        unsigned earliest = edge + half * 2 / 3;
-        if ((int32_t)(next - earliest) < 0)
-            next = earliest;
+        unsigned remaining = early ? 32 : 31;
+        if (tick < 72) {
+            wait_until(w.next);
+            payload = (payload << 31) | fast_rx(remaining, tick);
+#ifdef CH32_WIRE_TIMING
+            w.index += remaining;
+#endif
+            w.next = now() + half;
+        } else
+            payload = (payload << 31) | receive(&w, remaining);
+        tail = receive(&w, 1) << 3;
+        status_timing(&w);
+        tail |= receive(&w, 3);
     }
-    wait_until(next);
+    turn(&w, output, 1);
+    transmit(&w, 2, 2);
+    wait_until(w.next);
     // L103 requires idle SWCLK low across host scheduling gaps.
     GPIOC->BSHR = IO;
     wait_until(now() + tick);
     GPIOC->BCR = CLK;
+    if (paused)
+        USART2->CTLR3 |= USART_CTLR3_DMAT;
     probex_pal_irq_unlock(irq);
-    *reply = (wch_rvswd_capture_t){data, tail << 4};
-    return owner == DUAL ? PROBER_STATUS_OK : PROBER_STATUS_CANCELLED;
+    *reply = (wch_rvswd_capture_t){payload, tail << 4};
+    // Only the L103 has been qualified for grouped ABSTRACTCS polling.
+    if (header == 0xfeU)
+        l103 = payload == 0x10310710U && wch_rvswd_short_status(reply, false, false) == PROBER_STATUS_OK;
+    return owner == DUAL && !probex_usb_protocol_reset_pending() ? PROBER_STATUS_OK
+                                                                 : PROBER_STATUS_CANCELLED;
 }
+bool probex_wch_rvswd_can_batch(void)
+{
+    return l103 && !narrow && tick <= 72;
+}
+
 probex_status_t probex_wch_rvswd_data1_triple(uint32_t data[2], bool write, bool pullup, uint32_t *cs)
 {
-    return PROBER_STATUS_UNAVAILABLE;
+    if (!probex_wch_rvswd_can_batch())
+        return PROBER_STATUS_UNAVAILABLE;
+    for (unsigned i = 0; i < 2; i++) {
+        probex_status_t st = wch_rvswd_exchange(4U + i, write ? data[i] : 0, write ? NULL : data + i);
+        if (st != PROBER_STATUS_OK)
+            return st;
+    }
+    return cs ? wch_rvswd_exchange(WCH_RVSWD_DMI_ABSTRACTCS, 0, cs) : PROBER_STATUS_OK;
 }
 probex_status_t probex_wch_sdi_start(uint32_t hz)
 {
@@ -165,7 +360,8 @@ void probex_wch_sdi_stop(void)
     if (owner == SINGLE)
         probex_board_debug_pins_release();
 }
-// Drive low only. Mask interrupts through release and sampling, never across a frame.
+// Drive low only. Mask interrupts through release and sampling, never across a
+// frame.
 static probex_status_t pulse(unsigned width, uint32_t *read, bool reset)
 {
     uint32_t irq = probex_pal_irq_lock();

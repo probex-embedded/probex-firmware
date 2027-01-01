@@ -69,7 +69,7 @@ These measurements use reference hardware and report USB payload throughput. Res
 | [**MCU-Link Base PA6 (dual-core LPC55S69)**](firmware/ports/lpc55s69/README.md) | Arm SWD / JTAG, Arm SWO, RISC-V JTAG / cJTAG (OScan1), Raw JTAG | VTref level shifting, nRESET, UART, USB HS · J3 ISP, BIN / HEX / [UF2](firmware/ports/lpc55s69/uf2/README.md) (OScan1 tested offline) |
 | [**Raspberry Pi Pico 1 (RP2040)**](firmware/ports/rp2040/README.md) ([简体中文](firmware/ports/rp2040/README.zh-CN.md)) | Arm SWD / JTAG, RISC-V JTAG / cJTAG, WCH SDI (10 MHz) / RVSWD (25 MHz) | Fixed 3.3 V, nRESET, UART0, USB Full Speed · BOOTSEL, standalone UF2 |
 | [**AGM AG32 (`AG32VF303` / `VF407` / `VH407`)**](firmware/ports/ag32/README.md) ([Quickstart](firmware/ports/ag32/QUICKSTART.md)) | Arm SWD / JTAG, RISC-V JTAG / cJTAG (OScan1, 4 MHz), WCH SDI / RVSWD | Fixed 3.3 V, nRESET, UART0, USB Full Speed · 2K-LUT on-chip FPGA (16-pad header crossbar + zero-SDK remap, or 0-LUT GPIO fallback), `L48` / `Q32` / `L100` single-file `.bin` |
-| [**WCH CH32V317**](firmware/ports/ch32v30x/README.md) ([简体中文](firmware/ports/ch32v30x/README.zh-CN.md)) | WCH RVSWD (100 / 500 kHz), UART2 CDC | Fixed 3.3 V, USB Full Speed (USBHS PHY in FS mode) · 8 KiB LZ4 HC SRAM IAP bootloader (`0x08002000` app base, LinkE-compatible USB IAP OTA) |
+| [**WCH CH32V317**](firmware/ports/ch32v30x/README.md) ([简体中文](firmware/ports/ch32v30x/README.zh-CN.md)) | WCH RVSWD (100 / 500 kHz + 1 / 2 / 3 / 4 / 6 / 8 / 10 MHz), USART2 CDC DMA (4 Mbaud) | Fixed 3.3 V, 144 MHz, USB HS only (IAP FS) · 8 KiB LZ4 HC SRAM IAP bootloader (`0x08002000` app base, LinkE-compatible USB IAP OTA) |
 
 ## Turn a Pico 2 into a debug probe
 

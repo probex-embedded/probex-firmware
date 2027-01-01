@@ -22,8 +22,9 @@
 #define WCH_SDI_CLOCK_BITMAP 0U
 #define WCH_SDI_MAX_CLOCK_HZ 0U
 #endif
-#define WCH_RVSWD_CLOCK_BITMAP 0x1U
-#define WCH_RVSWD_MAX_CLOCK_HZ 500000U
+/* 100/500 kHz plus 1, 2, 3, 4, 6, 8 and 10 MHz. */
+#define WCH_RVSWD_CLOCK_BITMAP 0x55fU
+#define WCH_RVSWD_MAX_CLOCK_HZ 10000000U
 #elif defined(PROBEX_WCH_PA6)
 /* 100 MHz CTIMER0. SDI uses pulse widths, RVSWD uses two clock phases. */
 #define WCH_DEBUG_SUB_MHZ_BITMAP_WORD3 ((1U << 5U) | (1U << 11U))

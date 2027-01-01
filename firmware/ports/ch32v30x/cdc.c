@@ -1,57 +1,102 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 #include "cdc_uart_bridge.h"
 #include "platform.h"
-#include "probex_usb.h"
 #include "probex_pal.h"
+#include "probex_usb.h"
 
-enum { MASK = 2047 };
-struct ring {
-    uint8_t data[MASK + 1];
-    volatile unsigned head, tail;
-};
-static struct ring rx, tx;
+#include <string.h>
+
+enum { SIZE = 8192, MASK = SIZE - 1 };
+#define RX DMA1_Channel6
+#define TX DMA1_Channel7
+static _Alignas(4) uint8_t rx[SIZE], tx[SIZE], packet[CDC_OUT_BUFFER_SIZE];
+static unsigned tx_head, tx_tail, tx_busy;
+static unsigned rx_base, rx_tail;
 static volatile bool active;
 static cdc_uart_bridge_stats_t stats;
 static struct cdc_line_coding coding = {115200, 0, 0, 8};
-static _Alignas(4) uint8_t packet[64];
 
-void USART2_IRQHandler(void) __attribute__((interrupt("WCH-Interrupt-fast")));
-void USART2_IRQHandler(void)
+// At high baud, simultaneous UART and SWCLK transitions can corrupt a
+// frame on jumper wires. Stop new TX requests, not the DMA channel:
+// CNTR and the ring cursor survive. RX remains live throughout.
+bool uart_tx_quiet(void)
 {
-    service_uart();
+    if (!tx_busy || coding.dwDTERate < 460800)
+        return false;
+    USART2->CTLR3 &= ~USART_CTLR3_DMAT;
+    // At 144 MHz allow up to 50 us for the shift and data registers,
+    // then 16.7 us for the trailing response from the target.
+    unsigned start = probex_pal_cycles32_now();
+    while (!(USART2->STATR & USART_FLAG_TC) && probex_pal_cycles32_now() - start < 7200U) {
+    }
+    start = probex_pal_cycles32_now();
+    while (probex_pal_cycles32_now() - start < 2400U) {
+    }
+    return true;
 }
-void service_uart(void)
+
+static void rx_start(void)
 {
-    uint32_t s = USART2->STATR;
-    if (s & (USART_FLAG_RXNE | USART_FLAG_ORE)) {
-        uint8_t v = USART2->DATAR;
-        if (s & USART_FLAG_ORE)
-            stats.uart_rx_overrun_errors++;
-        if (s & USART_FLAG_FE)
-            stats.uart_rx_framing_errors++;
-        if (s & USART_FLAG_PE)
-            stats.uart_rx_parity_errors++;
-        unsigned next = (rx.head + 1) & MASK;
-        if (next == rx.tail)
-            stats.uart_rx_dropped_bytes++;
-        else if (active) {
-            rx.data[rx.head] = v;
-            rx.head = next;
-        }
-    }
-    if ((s & USART_FLAG_TXE) && (USART2->CTLR1 & USART_CTLR1_TXEIE)) {
-        if (tx.head == tx.tail)
-            USART_ITConfig(USART2, USART_IT_TXE, DISABLE);
-        else {
-            USART2->DATAR = tx.data[tx.tail];
-            tx.tail = (tx.tail + 1) & MASK;
-            stats.usb_to_uart_bytes++;
-        }
-    }
+    RX->CFGR = 0;
+    DMA1->INTFCR = DMA_CGIF6;
+    rx_base = rx_tail = 0;
+    RX->PADDR = (uintptr_t)&USART2->DATAR;
+    RX->MADDR = (uintptr_t)rx;
+    RX->CNTR = SIZE;
+    RX->CFGR = DMA_CFGR1_MINC | DMA_CFGR1_CIRC | DMA_CFGR1_PL_1 | DMA_CFGR1_EN;
 }
+
+// Count complete laps even when the producer catches the consumer exactly.
+// Re-sample if the circular DMA reloaded while reading CNTR.
+static unsigned rx_position(void)
+{
+    unsigned left;
+    do {
+        if (DMA1->INTFR & DMA_TCIF6) {
+            DMA1->INTFCR = DMA_CTCIF6;
+            rx_base += SIZE;
+        }
+        left = RX->CNTR;
+    } while (DMA1->INTFR & DMA_TCIF6);
+    atomic_signal_fence(memory_order_acquire);
+    return rx_base + SIZE - left;
+}
+
+static void tx_reset(void)
+{
+    TX->CFGR = 0;
+    DMA1->INTFCR = DMA_CGIF7;
+    tx_head = tx_tail = tx_busy = 0;
+}
+
+// Called under the USB lock. Keep in-flight bytes reserved until TC.
+static void tx_poll(void)
+{
+    if (tx_busy) {
+        unsigned flags = DMA1->INTFR;
+        if (!(flags & (DMA_TCIF7 | DMA_TEIF7)))
+            return;
+        TX->CFGR = 0;
+        DMA1->INTFCR = DMA_CGIF7;
+        if (flags & DMA_TEIF7)
+            stats.dma_tx_errors++;
+        stats.usb_to_uart_bytes += tx_busy - TX->CNTR;
+        tx_tail = (tx_tail + tx_busy) & MASK;
+        tx_busy = 0;
+    }
+    if (tx_head == tx_tail)
+        return;
+    tx_busy = (tx_head > tx_tail ? tx_head : SIZE) - tx_tail;
+    TX->PADDR = (uintptr_t)&USART2->DATAR;
+    TX->MADDR = (uintptr_t)&tx[tx_tail];
+    TX->CNTR = tx_busy;
+    atomic_signal_fence(memory_order_release);
+    TX->CFGR = DMA_CFGR1_DIR | DMA_CFGR1_MINC | DMA_CFGR1_EN;
+}
+
 void cdc_uart_bridge_set_line_coding(const struct cdc_line_coding *c)
 {
-    if (!c || c->dwDTERate < 1200 || c->dwDTERate > 1000000 || c->bDataBits != 8 || c->bParityType > 2 ||
+    if (!c || c->dwDTERate < 1200 || c->dwDTERate > 4000000 || c->bDataBits != 8 || c->bParityType > 2 ||
         (c->bCharFormat != 0 && c->bCharFormat != 2)) {
         stats.line_coding_errors++;
         return;
@@ -68,13 +113,15 @@ void cdc_uart_bridge_set_line_coding(const struct cdc_line_coding *c)
     }
     USART_Cmd(USART2, DISABLE);
     USART_Init(USART2, &cfg);
-    USART_ITConfig(USART2, USART_IT_RXNE, ENABLE);
+    tx_reset();
+    rx_start();
+    USART2->CTLR3 |= USART_CTLR3_DMAR | USART_CTLR3_DMAT;
     USART_Cmd(USART2, ENABLE);
-    active = true;
     probex_pal_irq_unlock(irq);
 }
 void cdc_uart_bridge_init(void)
 {
+    RCC_AHBPeriphClockCmd(RCC_AHBPeriph_DMA1, ENABLE);
     RCC_APB1PeriphClockCmd(RCC_APB1Periph_USART2, ENABLE);
     GPIO_InitTypeDef p = {GPIO_Pin_2, GPIO_Speed_2MHz, GPIO_Mode_AF_PP};
     GPIO_Init(GPIOA, &p);
@@ -83,7 +130,6 @@ void cdc_uart_bridge_init(void)
     GPIO_Init(GPIOA, &p);
     cdc_uart_bridge_set_line_coding(&coding);
     active = false;
-    NVIC_EnableIRQ(USART2_IRQn);
 }
 void cdc_uart_bridge_get_line_coding(struct cdc_line_coding *out)
 {
@@ -91,9 +137,11 @@ void cdc_uart_bridge_get_line_coding(struct cdc_line_coding *out)
 }
 void cdc_uart_bridge_set_dtr(bool v)
 {
+    uint32_t irq = probex_pal_irq_lock();
+    if (v != active)
+        rx_tail = rx_position();
     active = v;
-    if (!v)
-        rx.tail = rx.head;
+    probex_pal_irq_unlock(irq);
 }
 void cdc_uart_bridge_set_rts(bool v) {}
 bool cdc_uart_bridge_is_open(void)
@@ -102,46 +150,73 @@ bool cdc_uart_bridge_is_open(void)
 }
 void cdc_uart_bridge_get_stats(cdc_uart_bridge_stats_t *out)
 {
+    uint32_t irq = probex_pal_irq_lock();
     *out = stats;
+    probex_pal_irq_unlock(irq);
 }
 void cdc_uart_bridge_reset(void)
 {
     uint32_t irq = probex_pal_irq_lock();
     active = false;
-    tx.tail = tx.head;
-    rx.tail = rx.head;
+    tx_reset();
+    rx_start();
     probex_pal_irq_unlock(irq);
 }
 bool cdc_uart_bridge_usb_out(const uint8_t *data, size_t n)
 {
     uint32_t irq = probex_pal_irq_lock();
-    if (n > ((tx.tail - tx.head - 1) & MASK)) {
+    tx_poll();
+    if (n > ((tx_tail - tx_head - 1) & MASK)) {
         stats.usb_out_backpressure_events++;
         probex_pal_irq_unlock(irq);
         return false;
     }
-    while (n--) {
-        tx.data[tx.head] = *data++;
-        tx.head = (tx.head + 1) & MASK;
-    }
-    USART_ITConfig(USART2, USART_IT_TXE, ENABLE);
+    unsigned first = n < SIZE - tx_head ? n : SIZE - tx_head;
+    memcpy(tx + tx_head, data, first);
+    if (n > first)
+        memcpy(tx, data + first, n - first);
+    tx_head = (tx_head + n) & MASK;
+    tx_poll();
     probex_pal_irq_unlock(irq);
     return true;
 }
 void cdc_uart_bridge_poll(void (*poll)(bool))
 {
-    probex_usb_cdc_out_resume(((tx.tail - tx.head - 1) & MASK) >= 64);
+    uint32_t irq = probex_pal_irq_lock();
+    tx_poll();
+    bool space = ((tx_tail - tx_head - 1) & MASK) >= CDC_OUT_BUFFER_SIZE;
+    probex_pal_irq_unlock(irq);
+    probex_usb_cdc_out_resume(space);
     if (poll)
         poll(false);
-    uint32_t irq = probex_pal_irq_lock();
-    if (rx.head != rx.tail && probex_usb_cdc_tx_ready()) {
-        unsigned n = 0, pos = rx.tail;
-        while (n < sizeof packet && pos != rx.head) {
-            packet[n++] = rx.data[pos];
-            pos = (pos + 1) & MASK;
-        }
-        if (probex_usb_cdc_submit(packet, n)) {
-            rx.tail = pos;
+    irq = probex_pal_irq_lock();
+    unsigned status = USART2->STATR;
+    if (status & (USART_FLAG_ORE | USART_FLAG_FE | USART_FLAG_PE)) {
+        (void)USART2->DATAR;
+        stats.uart_rx_overrun_errors += !!(status & USART_FLAG_ORE);
+        stats.uart_rx_framing_errors += !!(status & USART_FLAG_FE);
+        stats.uart_rx_parity_errors += !!(status & USART_FLAG_PE);
+    }
+    if (DMA1->INTFR & DMA_TEIF6) {
+        stats.dma_rx_errors++;
+        rx_start();
+    }
+    unsigned head = rx_position();
+    if (!active)
+        rx_tail = head;
+    if (head - rx_tail > SIZE) {
+        stats.uart_rx_dropped_bytes += head - rx_tail - SIZE;
+        rx_tail = head - SIZE;
+    }
+    if (head != rx_tail && probex_usb_cdc_tx_ready()) {
+        unsigned pos = rx_tail & MASK, n = head - rx_tail;
+        if (n > sizeof packet)
+            n = sizeof packet;
+        if (n > SIZE - pos)
+            n = SIZE - pos;
+        memcpy(packet, rx + pos, n);
+        if (rx_position() - rx_tail <= SIZE && probex_usb_cdc_submit(packet, n)) {
+            rx_tail += n;
             stats.uart_to_usb_bytes += n;
         }
     }

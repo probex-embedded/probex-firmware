@@ -2,8 +2,8 @@
 #pragma once
 #include <stdbool.h>
 bool platform_init(void);
+bool uart_tx_quiet(void);
 void log_text(const char *text);
-void service_uart(void);
 
 #include <stdint.h>
 // RM RAM_CODE_MOD = 01x, independent of the SDK's truncated two-bit mask.

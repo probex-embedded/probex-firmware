@@ -13,7 +13,7 @@ __attribute__((used, section(".ota_identity"))) static const char identity[] =
 const probex_board_info_t *probex_board_info(void)
 {
     static const probex_board_info_t info = {
-        .cpu_clock_hz = 96000000, .wch_transports_supported = true, .profile_id = 19};
+        .cpu_clock_hz = 144000000, .wch_transports_supported = true, .profile_id = 19};
     return &info;
 }
 void probex_board_init(void)
@@ -21,10 +21,16 @@ void probex_board_init(void)
     if (!platform_init())
         for (;;) {
         }
+    RCC_ClocksTypeDef clocks;
+    RCC_GetClocksFreq(&clocks);
+    if (clocks.HCLK_Frequency != probex_board_info()->cpu_clock_hz) {
+        log_text("HCLK mismatch\r\n");
+        NVIC_SystemReset();
+    }
     SysTick->CNT = 0;
     SysTick->CMP = UINT64_MAX;
     SysTick->CTLR = 5;
-    log_text("ProbeX CH32V317\r\n");
+    log_text("ProbeX CH32V317 144 MHz\r\n");
 }
 void probex_board_debug_log(const char *s)
 {

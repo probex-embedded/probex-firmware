@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-This port brings the ProbeX V2.0 firmware core (`PROBEX_PORT=ch32v30x`, board `ch32v317`, `profile` ID `19`) and a self-hosted WCH-Link-compatible USB IAP bootloader to WCH **CH32V317**. It exposes WCH two-wire **RVSWD** (100 / 500 kHz) and a **USART2 CDC ACM** bridge over USB Full Speed (via the on-chip USBHS controller in FS mode, 64 B packets, `2,040 B` max ProbeX wire payload). Arm, 4-wire JTAG, cJTAG, `nRESET`, VTref sensing, and status LEDs are disabled.
+This port brings the ProbeX V2.0 firmware core (`PROBEX_PORT=ch32v30x`, board `ch32v317`, `profile` ID `19`) and a self-hosted WCH-Link-compatible USB IAP bootloader to WCH **CH32V317**. It exposes WCH two-wire **RVSWD** (100 / 500 kHz and 1 / 2 / 3 / 4 / 6 / 8 / 10 MHz) and a **USART2 CDC ACM** DMA bridge over USB High Speed (HS only, 512 B bulk packets, `2,040 B` max ProbeX wire payload). Arm, 4-wire JTAG, cJTAG, `nRESET`, VTref sensing, and status LEDs are disabled.
 
 The 8 KiB LZ4 HC SRAM bootloader was verified on commit `671669e` (earlier split-Flash bench measurements on `6549c37`) with repository version `0.7.1`, WCH GCC 15.2, and CherryUSB `570d2b5f`.
 
@@ -28,7 +28,7 @@ Optional bench-only CMake flags:
 
 - `-DCH32_BL_EXTRA_KIB=4`: build the legacy split-Flash IAP layout instead of the default 8 KiB LZ4 HC SRAM boot image (`0`).
 - `-DCH32_TEST_SDI=ON`: expose unqualified WCH SDI rates (100/500 kHz, 1/2 MHz) for bench testing only (off by default).
-- `-DCH32_WIRE_TIMING=ON`: capture 53 RVSWD SysTick edges per clock step in SRAM.
+- `-DCH32_WIRE_TIMING=ON`: capture timed GPIO edges and fast payload cycle counts in SRAM.
 
 ## Wiring and USB Identities
 
@@ -38,8 +38,8 @@ Optional bench-only CMake flags:
 |---|---|---|---|
 | Upstream debug / recovery | `PA13` (SWDIO), `PA14` (SWCLK) | Upstream WCH-LinkE RVSWD | Always kept enabled by BL and app |
 | Probe boot log | `PA9` (USART1 TX), `PA10` (RX) | Upstream WCH-LinkE RX / TX | 115200 8N1 boot/debug logs only |
-| Target WCH RVSWD | `PC0` (SWIO), `PC2` (SWCLK) | Target `PA13` (SWDIO), `PA14` (SWCLK) | High-Z when idle or released; no `nRESET` |
-| Target UART (CDC ACM) | `PA2` (USART2 TX), `PA3` (USART2 RX) | Target `PA10` (RX), `PA9` (TX) | 1200–1,000,000 bps, 8N1/8O1/8E1, 1/2 stop bits, DTR-gated |
+| Target WCH RVSWD | `PC0` (SWIO), `PC2` (SWCLK) | Target `PA13` (SWDIO), `PA14` (SWCLK) | High-Z outside sessions, weak pull-up on receive; no `nRESET` |
+| Target UART (CDC ACM) | `PA2` (USART2 TX), `PA3` (USART2 RX) | Target `PA10` (RX), `PA9` (TX) | 1200–4,000,000 bps, 8N1/8O1/8E1, 1/2 stop bits, DTR-gated |
 
 Bench identities:
 
@@ -51,7 +51,7 @@ Bench identities:
 
 ## Memory Layout and First Installation
 
-Clocking: 8 MHz HSE, 96 MHz SYSCLK, USBHS running in Full-Speed mode with 4-byte aligned DMA buffers, using the unmodified WCH D8C startup file. Per `CH32FV2x_V3xRM` `OBR[9:7]` (`RAM_CODE_MOD`), the tested board reports `OBR=0x03fffd7c`, mode `010` (**224 KiB CODE / 96 KiB SRAM**). The 288 KiB size reported by flashing tools is not treated as executable CODE. On layout mismatch, firmware halts without modifying option bytes.
+Clocking: 8 MHz HSE, 144 MHz application with HS only, 96 MHz IAP with FS with 4-byte aligned DMA buffers, using the unmodified WCH D8C startup file. Per `CH32FV2x_V3xRM` `OBR[9:7]` (`RAM_CODE_MOD`), the tested board reports `OBR=0x03fffd7c`, mode `010` (**224 KiB CODE / 96 KiB SRAM**). The 288 KiB size reported by flashing tools is not treated as executable CODE. On layout mismatch, firmware halts without modifying option bytes.
 
 Default `CH32_BL_EXTRA_KIB=0` fits the entire bootloader into the first 8 KiB (`[0x08000000, 0x08002000)`). Note that an existing build directory may still cache `4` — pass `-DCH32_BL_EXTRA_KIB=0` explicitly when switching. Changing the partition layout requires reinstalling the bootloader via WCH-LinkE and then upgrading with an application built from the same directory.
 
@@ -66,10 +66,10 @@ In the 8 KiB build:
 | Region | Physical Base | Used / Budget (B) | Free (B) |
 |---|---|---:|---:|
 | BL unpacker + LZ4 HC payload | `0x08000000` | `264 + 7,126` / `8,192` | `802` |
-| Application (incl. alignment & `.data` LMA) | `0x08002000` | `124,404` / `217,088` | `92,684` |
+| Application (incl. alignment & `.data` LMA) | `0x08002000` | `127,040` / `217,088` | `90,048` |
 | Boot metadata page (exclusive 4 KiB page) | `0x08037000` | `20` / `4,096` | `4,076` |
 | BL SRAM (startup/vectors, text/rodata, data, BSS, min stack) | `0x20000000` | `480 + 7,764 + 44 + 5,232 + 4,096` / `32,768` | `15,152` |
-| App SRAM (data, BSS, min stack) | `0x20000000` | `140 + 26,612 + 12,288` / `98,304` | `59,264` |
+| App SRAM (data, BSS, min stack) | `0x20000000` | `140 + 43,396 + 12,288` / `98,304` | `42,480` |
 
 Stack figures are linker-reserved minimums (worst-case interrupt nesting was not measured). The optional SRAM installer (`install_iap.elf`, single RWX SRAM segment) marks metadata as `IAP_UPDATING`, erases/programs/verifies `iap.elf` pages in reverse order so the reset page is written last, and writes `0x317` to `install_status` on success. Use it only after confirming the upstream LinkE is connected to V317; never flatten and flash a split bootloader image over the application region.
 
@@ -97,7 +97,22 @@ Keep `probex.json` next to `probex.bin`. `scripts/ch32_iap.py` checks board iden
 
 To return to an untouched, verified application without writing, pass `--exit` instead of `--image ...`; the host first queries the V317 vendor control request `0xC0 / 0x31` to confirm exit is allowed. On any transfer failure, restart from the START frame.
 
-### Measured Results
+### HS application measurements
+
+The application checks RCC HCLK at boot. All four bulk endpoints enumerated at 512 B. The rebuilt FS boot image matched the previous binary byte for byte. The direct short-frame backend switches direction four times, uses assembly for header and payload at 3 MHz and above, and clocks ACK separately. The nominal 10 MHz setting took about 477 SysTick cycles per 32-bit receive loop including instrumentation (about 9.7 MHz). Pin timing was not scoped. L103 balanced replies at 2 MHz and above use per-frame ACK and grouped SRAM status checks up to 32 B.
+
+| L103 HCLK | Highest passing setting | SRAM bytes | Median read / write kB/s |
+|---:|---:|---:|---:|
+| 96 MHz | 10 MHz | 12000 | 147.18 / 151.61 |
+| 48 MHz | 10 MHz | 2000 | 147.08 / 151.12 |
+| 24 MHz | 8 MHz | 2000 | 143.93 / 148.65 |
+| 12 MHz | 4 MHz | 2000 | 113.56 / 116.42 |
+
+The v2 bench changes the AHB divider with HSI × 12 and verifies RCC and EXTEN. Tests read ID and DMSTATUS while running, then halt and verify random scratch data over 20 rounds of synchronous transfers. Start low on unknown targets. At 24 MHz the 10 MHz setting failed. At 12 MHz, 6 MHz and above failed. On a 96 MHz target, 256 B reads/writes improved from 11.41 / 11.19 kB/s at 500 kHz on the previous firmware to 71.00 / 71.63 kB/s at the 10 MHz setting.
+
+USART2 uses DMA1 channels 6/7 with 8 KiB per direction. At 460800 baud and above the probe briefly gates active TX requests during debug frames while RX continues. A 2 MiB random 4 Mbaud 8N1 loopback ran at 381.45 kB/s alongside 3475 ID/status pairs at the 10 MHz setting, with no mismatches, drops, UART or DMA errors. USB OUT backpressure is expected. Flash programming via the V317 verified all ten 256 B pages of the 2480 B L103 image and boot after software reset. Pass the matching ELF from the separate ch32l103-probex v2 project to the smoke test, or use the in-tree v1 target for smaller transfers.
+
+### Historical measurements
 
 - **8 KiB LZ4 HC SRAM BL (`671669e`)**: Verified first two Flash pages by readback, verified full `8,288 B` decompressed SRAM image at a hardware breakpoint on `0x20000000`, two full OTA cycles, and one untouched `--exit` roundtrip.
 - **OTA, recovery, and offline replay (`6549c37`)**: Verified `0.7.1` → IAP → test `0.7.2` → reinstall & restore `0.7.1`, 500 ms delayed reply read, untouched exit, invalid `ENTER_BOOTLOADER` destinations, short/out-of-order/duplicate/corrupted/premature-END frames, full-partition write, and overflow rejection. Active RISC-V stream `BUSY` rejection is covered by host C tests. `sh tests/ch32_iap/run.sh` replays 0 / 4 / 8 KiB boot extensions and interrupts every erase, 256 B write, and metadata word in simulated Flash (physical power-cut not tested). Native macOS portability checks passed after local Bash/Mach-O/timeout adaptation (skipping Arm ELF).
