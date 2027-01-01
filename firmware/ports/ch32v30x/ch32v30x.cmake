@@ -20,7 +20,7 @@ execute_process(COMMAND git rev-parse --short HEAD WORKING_DIRECTORY "${CMAKE_CU
 string(TIMESTAMP lite_build_utc "%Y-%m-%dT%H:%M:%SZ" UTC)
 configure_file(cmake/probex_build_info.h.in generated/probex_build_info.h @ONLY)
 
-set(CH32_BL_EXTRA_KIB 4 CACHE STRING "Tail pages reserved for IAP code, in KiB")
+set(CH32_BL_EXTRA_KIB 0 CACHE STRING "Tail pages reserved for IAP code, in KiB")
 set(base 0x08000000)
 math(EXPR app "${base}+8192")
 math(EXPR meta "${base}+224*1024-4096")
@@ -40,21 +40,51 @@ set(common
     ${usb}/core/usbd_core.c
     ${usb}/port/ch32/usb_dc_usbhs.c
     ${port}/platform.c ${port}/iap/storage.c)
-add_executable(iap ${common} ${port}/iap/main.c ${port}/iap/transfer.c)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(bl iap)
+set(iap_check_args "")
+if(NOT CH32_BL_EXTRA_KIB)
+    set(bl iap_ram)
+    find_file(CH32_HOST_LZ4 NAMES liblz4.dylib liblz4.so.1 liblz4.so liblz4.dll lz4.dll
+        PATHS /opt/homebrew/lib /usr/local/lib /usr/lib /lib
+        PATH_SUFFIXES x86_64-linux-gnu aarch64-linux-gnu
+        NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+    set(iap_check_args ${CMAKE_OBJDUMP} ${CH32_HOST_LZ4})
+    set(encoder ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ch32_lz4.py)
+    add_custom_command(OUTPUT ${gen}/iap_lz4.inc BYPRODUCTS iap_ram.bin
+        COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:iap_ram> iap_ram.bin
+        COMMAND ${Python3_EXECUTABLE} ${encoder} iap_ram.bin ${gen}/iap_lz4.inc ${CH32_HOST_LZ4}
+        DEPENDS iap_ram ${encoder} ${CH32_HOST_LZ4} VERBATIM)
+    add_executable(iap ${port}/iap/reset.c ${gen}/iap_lz4.inc)
+    configure_file(${port}/iap/reset.ld.in iap.ld @ONLY)
+    set_target_properties(iap PROPERTIES SUFFIX ".elf" LINK_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/iap.ld")
+    target_include_directories(iap PRIVATE ${gen} ${sdk}/Debug ${sdk}/Core ${sdk}/Peripheral/inc ${example})
+    target_compile_definitions(iap PRIVATE CH32V30x_D8C)
+    set(bl_arch -march=rv32imac_zicsr_zifencei -mabi=ilp32)
+    target_compile_options(iap PRIVATE ${bl_arch} -Oz -ffreestanding -mno-relax -fomit-frame-pointer)
+    target_link_options(iap PRIVATE ${bl_arch} -nostdlib -Tiap.ld -Wl,-Map=iap.map)
+endif()
+add_executable(${bl} ${common} ${port}/iap/main.c ${port}/iap/transfer.c)
 add_executable(probex ${common} ${PROBEX_CORE_C_SOURCES} ${PROBEX_PORTABLE_MEM_SOURCE}
     ${usb}/class/cdc/usbd_cdc_acm.c ${sdk}/Peripheral/src/ch32v30x_iwdg.c
     ${port}/pal.c ${port}/cdc.c boards/ch32v317/board.c boards/ch32v317/wch.c)
-foreach(target iap probex)
-    if(target STREQUAL iap)
+foreach(target ${bl} probex)
+    set(script ${port}/flash.ld.in)
+    set(arch -march=rv32imafc_zicsr_zifencei -mabi=ilp32f)
+    set(opt -Os)
+    if(target STREQUAL iap_ram)
+        set(script ${port}/iap/ram.ld.in)
+        set(arch ${bl_arch})
+        set(opt -Oz -flto -msave-restore -fno-tree-switch-conversion -fno-jump-tables)
+        target_compile_definitions(iap_ram PRIVATE CONFIG_USBDEV_EP0_INDATA_NO_COPY)
+        target_link_options(iap_ram PRIVATE ${opt} --specs=nano.specs)
+    elseif(target STREQUAL iap)
         set(origin ${base})
         set(alias ${base})
         set(end ${app})
         set(ram 32K)
         set(stack 4096)
-        set(extension "")
-        if(CH32_BL_EXTRA_KIB)
-            set(extension ".extension : AT(${limit}) { *usbd_core.c.obj(.text* .rodata*) } > TAIL")
-        endif()
+        set(extension ".extension : AT(${limit}) { *usbd_core.c.obj(.text* .rodata*) } > TAIL")
     else()
         set(origin ${app})
         set(alias 0)
@@ -64,16 +94,17 @@ foreach(target iap probex)
         set(extension "")
     endif()
     set(ld ${CMAKE_CURRENT_BINARY_DIR}/${target}.ld)
-    configure_file(${port}/flash.ld.in ${ld} @ONLY)
+    configure_file(${script} ${ld} @ONLY)
     set_target_properties(${target} PROPERTIES SUFFIX ".elf" LINK_DEPENDS "${ld}")
-    set(arch -march=rv32imafc_zicsr_zifencei -mabi=ilp32f)
-    target_compile_options(${target} PRIVATE ${arch} -std=gnu11 -Os -g -ffunction-sections -fdata-sections)
+    target_compile_options(${target} PRIVATE ${arch} -std=gnu11 ${opt} -g -ffunction-sections -fdata-sections)
     target_link_options(${target} PRIVATE ${arch} -nostartfiles -Wl,--wrap=usbd_get_port_speed -T${ld} -Wl,--gc-sections,-Map=${target}.map)
     target_include_directories(${target} PRIVATE ${port} ${gen} ${PROBEX_CORE_INCLUDE_DIRS}
         ${usb}/common ${usb}/core ${usb}/class/cdc ${usb}/port/ch32
         ${sdk}/Core ${sdk}/Debug ${sdk}/Peripheral/inc ${example})
     target_compile_definitions(${target} PRIVATE CH32V30x_D8C USB_NUM_BIDIR_ENDPOINTS=6
         PROBEX_USB_PORT_CONFIG_HEADER="probex_usb_port_config.h")
+endforeach()
+foreach(target iap probex)
     add_custom_command(TARGET ${target} POST_BUILD BYPRODUCTS ${target}.hex
         COMMAND ${CMAKE_SIZE} $<TARGET_FILE:${target}>
         COMMAND ${CMAKE_OBJCOPY} -O ihex $<TARGET_FILE:${target}> ${target}.hex)
@@ -85,15 +116,14 @@ target_compile_definitions(probex PRIVATE PROBEX_ENABLE_ARM=0 PROBEX_ENABLE_CJTA
     PROBER_USB_RX_QUEUE_BUFFER_COUNT=34U PROBER_VENDOR_TX_SLOT_COUNT=3U)
 add_custom_command(TARGET probex POST_BUILD BYPRODUCTS probex.bin
     COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:probex> probex.bin)
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(iap_output generated/iap_pages.inc)
 set(probex_output probex.json)
 foreach(target iap probex)
     add_custom_command(TARGET ${target} POST_BUILD BYPRODUCTS ${${target}_output}
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_ch32_layout.py
-                ${target} ${limit} ${PROJECT_VERSION})
+                ${target} ${limit} ${PROJECT_VERSION} ${${target}_check_args})
 endforeach()
-target_link_options(iap PRIVATE -Wl,--wrap=SystemInit)
+target_link_options(${bl} PRIVATE -Wl,--wrap=SystemInit)
 target_sources(probex PRIVATE ${port}/usb.c)
 target_link_options(probex PRIVATE -Wl,--wrap=usbd_event_reset_handler,--wrap=usbd_event_ep0_setup_complete_handler)
 option(CH32_TEST_SDI "Expose unqualified SDI rates for bench testing only" OFF)

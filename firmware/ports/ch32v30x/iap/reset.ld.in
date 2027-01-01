@@ -1,0 +1,8 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
+ENTRY(reset)
+MEMORY { FLASH (rx) : ORIGIN = 0, LENGTH = @app@ - @base@ }
+SECTIONS {
+ .reset : AT(@base@) { *(.text*) . = ALIGN(4); } > FLASH
+ .lz4 : AT(@base@ + SIZEOF(.reset)) { *(.rodata* .srodata*) } > FLASH
+ ASSERT(reset == 0, "reset must be first")
+}

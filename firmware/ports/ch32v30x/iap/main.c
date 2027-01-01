@@ -6,12 +6,12 @@
 
 static const uint8_t *device(uint8_t speed)
 {
-    static const uint8_t d[] = {18, 1, 0, 2, 0, 0, 0, 64, 0xb7, 0x34, 0x17, 0x83, 1, 0, 1, 2, 3, 1};
+    static _Alignas(4) const uint8_t d[] = {18, 1, 0, 2, 0, 0, 0, 64, 0xb7, 0x34, 0x17, 0x83, 1, 0, 1, 2, 3, 1};
     return d;
 }
 static const uint8_t *config(uint8_t speed)
 {
-    static const uint8_t d[] = {9, 2, 32, 0, 1, 1, 0,  0x80, 50, 9, 4, 0,    0, 2,  255, 0,
+    static _Alignas(4) const uint8_t d[] = {9, 2, 32, 0, 1, 1, 0,  0x80, 50, 9, 4, 0,    0, 2,  255, 0,
                                 0, 0, 7,  5, 2, 2, 64, 0,    0,  7, 5, 0x82, 2, 64, 0,   0};
     return d;
 }

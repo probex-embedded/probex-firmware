@@ -1,11 +1,11 @@
 # CH32V317 探针与 IAP 实测记录
 
-本次使用提交 `6549c37`、仓库版本 0.7.1、WCH GCC 15.2、CherryUSB `570d2b5f`。以下命令在 firmware 目录运行。需要 CMake、Ninja、Python 3、pyelftools、pyusb、libusb 和 pyserial。
+本次使用提交 `6549c37`、仓库版本 0.7.1、WCH GCC 15.2、CherryUSB `570d2b5f`。以下命令在 firmware 目录运行。需要 CMake、Ninja、Python 3、pyelftools、pyusb、libusb 和 pyserial。8 KiB 版还需要主机端 liblz4 动态库（macOS 可用 `brew install lz4`，非标准路径可设置 `-DCH32_HOST_LZ4=/path/to/liblz4.dylib`）。
 
 ```sh
 export PATH="$HOME/DevTools/riscv32-wch-elf-gcc-15/bin:$PATH"
 tc=$PWD/ports/ch32v30x/toolchain.cmake
-cmake -S . -B build/ch32v317 -G Ninja -DPROBEX_PORT=ch32v30x \
+cmake -S . -B build/ch32v317 -G Ninja -DPROBEX_PORT=ch32v30x -DCH32_BL_EXTRA_KIB=0 \
   -DCMAKE_TOOLCHAIN_FILE="$tc" -DPython3_EXECUTABLE="$(which python3)" \
   -DWCH_EXAM=/Volumes/aigo_1t/DevPkgs/wch/CH32V307EVT/EVT/EXAM \
   -DPROBEX_CHERRYUSB_DIR=/Volumes/aigo_1t/Github/CherryDAP/CherryUSB
@@ -26,16 +26,19 @@ sh tests/ch32_iap/run.sh
 
 8 MHz HSE，系统 96 MHz，USBHS 工作在全速模式，DMA 缓冲区按 4 字节对齐。D8C 使用 SDK 原始启动文件。按 CH32FV2x_V3xRM 的 OBR[9:7]，实测 0x03fffd7c，模式 010，CODE 224 KiB，SRAM 96 KiB。工具显示的 288 KiB 不作为可执行区上限。配置不符时停机，没有选项字节写入路径。
 
-初次按 8 KiB 链接超出 1868 B，默认增加 4 KiB。更改 CH32_BL_EXTRA_KIB 必须重新首装。BL 通过零地址别名取指，ELF 物理加载地址含 0x08000000 基址。应用直接从 0x08002000 取指。BL 在 SDK 退出机器模式前交接，此时尚未启用 USB、DMA 或计时器。
+默认 `CH32_BL_EXTRA_KIB=0`。旧构建目录可能缓存了 4，需显式指定 0。更改分区后须由 LinkE 重新首装，再用同目录的应用升级。设为 4 可构建原来的 Flash 分段版本。
+
+8 KiB 版本的 `iap.elf` 从零地址别名启动，物理加载地址为 0x08000000。主机用 LZ4 HC 等级 12 将 8288 B 镜像压为单个裸块。无栈 C 入口直接解压至 0x20000000，使用已输出数据回拷，无需另分配字典。通过 SDK 屏蔽 USBHS 中断并执行 fence.i，再进入 `iap_ram.elf` 的 D8C 启动入口。向量、代码、常量和数据均在 SRAM，USB EP0 可直接使用对齐的描述符。调试 BL 主体使用 `iap_ram.elf` 的符号。应用交接仍在机器模式下完成。
 
 | 区域 | 物理起点 | 占用 / 预算（B） | 余量（B） |
 |---|---|---:|---:|
-| BL 入口、代码、data 加载段 | 0x08000000 | 480 + 6272 + 44 / 8192 | 1396 |
-| 应用含对齐、data 加载段 | 0x08002000 | 124404 / 212992 | 88588 |
-| BL USB 核心 | 0x08036000 | 3706 / 4096 | 390 |
+| BL 解压入口、LZ4 HC 载荷 | 0x08000000 | 264 + 7126 / 8192 | 802 |
+| 应用含对齐、data 加载段 | 0x08002000 | 124404 / 217088 | 92684 |
 | 启动记录独占页 | 0x08037000 | 20 / 4096 | 4076 |
-| BL SRAM 含最小栈 | 0x20000000 | 44 + 5240 + 4096 / 32768 | 23388 |
+| BL SRAM 启动及向量、代码及常量、data、BSS、最小栈 | 0x20000000 | 480 + 7764 + 44 + 5232 + 4096 / 32768 | 15152 |
 | 应用 SRAM 含最小栈 | 0x20000000 | 140 + 26612 + 12288 / 98304 | 59264 |
+
+LZ4 HC 版实板验证了前两页 Flash 回读、在 0x20000000 硬件断点处完整回读并比对 8288 B 解压镜像、两次完整 OTA 和一次未写入退出。下文其他历史测试针对旧分段版本。
 
 栈为链接保留值，未测最深中断嵌套。首装会将记录标为更新中，按 iap.elf 的物理页逆序写入并比较，最后写复位入口。安装器的单个 RWX 段全部位于 SRAM。仅在确认上游 LinkE 接 V317 时使用。禁止将分段 BL 展平后整片烧写。
 

@@ -2,20 +2,42 @@
 """Validate physical PT_LOAD ranges and generate the OTA manifest."""
 
 import json
+import re
 import struct
+import subprocess
 import sys
 from pathlib import Path
 from elftools.elf.elffile import ELFFile
 from ch32_iap import BASE, META, manifest
 
 
-def check(name, limit, version):
+def check_reset(elf, objdump, library):
+    from ch32_lz4 import decode
+
+    # C runs before SDK startup. Reject compiler spills and gp-relative loads.
+    code = subprocess.check_output(
+        [objdump, "-d", "-j", ".reset", "iap.elf"], text=True
+    )
+    if re.search(r"\b(sp|gp|tp|ra)\b", code) or "fence.i" not in code:
+        raise ValueError("unsafe pre-stack reset code")
+
+    raw = Path("iap_ram.bin").read_bytes()
+    if not 68 <= len(raw) <= 28 * 1024 or struct.unpack_from("<I", raw, 64)[0] != 0x20000000:
+        raise ValueError("invalid SRAM image")
+    block = elf.get_section_by_name(".lz4").data()
+    if decode(block, len(raw), library) != raw:
+        raise ValueError("LZ4 image mismatch")
+
+
+def check(name, limit, version, objdump=None, library=None):
     app = name == "probex"
     ranges = [(BASE, limit)] if app else [(BASE - 8192, BASE), (limit, META)]
     image = bytearray()
     pages = {}
     with open(name + ".elf", "rb") as f:
         elf = ELFFile(f)
+        if not app and limit == META:
+            check_reset(elf, objdump, library)
         if elf.header.e_entry != (BASE if app else 0):
             raise ValueError("wrong entry")
         for s in elf.iter_segments():
@@ -57,4 +79,4 @@ def check(name, limit, version):
 
 
 if __name__ == "__main__":
-    check(sys.argv[1], int(sys.argv[2]), sys.argv[3])
+    check(sys.argv[1], int(sys.argv[2]), sys.argv[3], *sys.argv[4:])
