@@ -16,7 +16,7 @@ volatile unsigned payload_cycles[2];
 enum mode { FREE, SINGLE, DUAL };
 static volatile enum mode owner;
 static unsigned tick;
-static bool narrow, l103;
+static bool narrow;
 enum { IO = 1, CLK = 4, INPUT = 4, PULL = 8, OUTPUT = 1, CLOCK_OUT = 1 };
 static inline unsigned now(void)
 {
@@ -61,7 +61,6 @@ static probex_status_t acquire(enum mode mode, unsigned hz)
 probex_status_t probex_wch_rvswd_start(uint32_t hz, bool early)
 {
     narrow = early;
-    l103 = false;
     if (!wch_rvswd_clock_supported(hz))
         return PROBER_STATUS_INVALID_ARGUMENT;
     probex_status_t st = acquire(DUAL, hz);
@@ -329,15 +328,12 @@ probex_status_t probex_wch_rvswd_short(uint8_t header, uint32_t data, bool early
         USART2->CTLR3 |= USART_CTLR3_DMAT;
     probex_pal_irq_unlock(irq);
     *reply = (wch_rvswd_capture_t){payload, tail << 4};
-    // Only the L103 has been qualified for grouped ABSTRACTCS polling.
-    if (header == 0xfeU)
-        l103 = payload == 0x10310710U && wch_rvswd_short_status(reply, false, false) == PROBER_STATUS_OK;
     return owner == DUAL && !probex_usb_protocol_reset_pending() ? PROBER_STATUS_OK
                                                                  : PROBER_STATUS_CANCELLED;
 }
 bool probex_wch_rvswd_can_batch(void)
 {
-    return l103 && !narrow && tick <= 72;
+    return !narrow && tick <= 72;
 }
 
 probex_status_t probex_wch_rvswd_data1_triple(uint32_t data[2], bool write, bool pullup, uint32_t *cs)
@@ -370,12 +366,19 @@ static probex_status_t pulse(unsigned width, uint32_t *read, bool reset)
         probex_pal_irq_unlock(irq);
         return PROBER_STATUS_IO_FAULT;
     }
-    pins(OUTPUT, INPUT);
+    // Clear the latch before driving. Return to input before enabling
+    // the weak pull-up so PC0 never drives high during target replies.
+    const unsigned base = GPIOC->CFGLR & ~15U;
+    GPIOC->BCR = IO;
+    GPIOC->CFGLR = base | OUTPUT;
     unsigned edge = now();
     if (reset)
         probex_pal_irq_unlock(irq);
-    wait_until(edge + width);
-    pins(INPUT, INPUT);
+    if (width)
+        wait_until(edge + width);
+    GPIOC->CFGLR = base | INPUT;
+    GPIOC->BSHR = IO;
+    GPIOC->CFGLR = base | PULL;
     if (read) {
         wait_until(edge + 5 * tick);
         *read = (*read << 1) | high();
@@ -398,12 +401,14 @@ probex_status_t probex_wch_sdi_reset(void)
 }
 static probex_status_t sdi_frame(uint8_t addr, uint32_t value, uint32_t *read, bool bypass)
 {
+    // At 8 MHz the GPIO handoff itself supplies the short low pulse.
+    const unsigned short_low = tick == 18 ? 0 : tick * 9 / 8;
     unsigned prefix = bypass ? 1 : 9, header = bypass ? 0 : 0x100 | (addr << 1) | !read;
     uint32_t rx = 0;
     for (unsigned i = 0; i < prefix + 32; i++) {
         bool one =
             i < prefix ? ((header >> (prefix - i - 1)) & 1) : read || ((value >> (prefix + 31 - i)) & 1);
-        probex_status_t st = pulse(one ? tick * 9 / 8 : tick * 7, read && i >= prefix ? &rx : NULL, false);
+        probex_status_t st = pulse(one ? short_low : tick * 7, read && i >= prefix ? &rx : NULL, false);
         if (st != PROBER_STATUS_OK)
             return st;
     }

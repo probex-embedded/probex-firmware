@@ -30,7 +30,7 @@ sh tests/ch32_iap/run.sh
 
 Optional bench-only CMake flags:
 
-- `-DCH32_TEST_SDI=ON`: expose unqualified WCH SDI rates (100/500 kHz, 1/2 MHz) for bench testing only (off by default).
+- `-DCH32_TEST_SDI=ON`: expose WCH SDI reference rates (100/500 kHz, 1/2/8 MHz) for bench testing only (off by default).
 - `-DCH32_WIRE_TIMING=ON`: capture timed GPIO edges and fast payload cycle counts in SRAM.
 
 CI (`.github/workflows/firmware.yml`, job `ch32v317`) builds both projects with the pinned dependencies, runs `tests/ch32_iap/run.sh`, verifies `probex.json`, and packages `ProbeX-CH32V317.zip` (`probex.{bin,json,hex}`, `iap.{elf,hex}`, `install_iap.elf`, READMEs, licenses, and `SHA256SUMS`).
@@ -127,5 +127,22 @@ USART2 uses DMA1 channels 6/7 with 8 KiB per direction. At 460800 baud and above
 - **OTA, recovery, and offline replay (`6549c37`)**: Verified `0.7.1` → IAP → test `0.7.2` → reinstall & restore `0.7.1`, 500 ms delayed reply read, untouched exit, invalid `ENTER_BOOTLOADER` destinations, short/out-of-order/duplicate/corrupted/premature-END frames, full-partition write, and overflow rejection. Active RISC-V stream `BUSY` rejection is covered by host C tests. `sh tests/ch32_iap/run.sh` replays 0 / 4 / 8 KiB boot extensions and interrupts every erase, 256 B write, and metadata word in simulated Flash (physical power-cut not tested). Native macOS portability checks passed after local Bash/Mach-O/timeout adaptation (skipping Arm ELF).
 - **RVSWD timing and CH32L103 bench validation**: Implemented per [RVSWD signal reference](https://github.com/ch32-riscv-ug/wch-protocols/blob/main/protocols/link-to-target.ja.md#rvswd-signals). With `CH32_WIRE_TIMING=ON`, SysTick edge capture across 53 cycles measured ~`100,004 Hz` and ~`499,550 Hz` (median low/high phases `479/481` and `86/118` cycles; not probed with an oscilloscope). Under concurrent UART load, occasional `BUSY`/frame errors on side-effect-free ID (`0x7F`) and `DMSTATUS` reads are retried up to twice (`PROBEX_WCH_RETRY_STATUS_READS`); writes and potentially autoexec reads are never retried.
 - **CH32L103 target (`0x10310710`)**: Shared core registers 20 KiB SRAM batching and accepts running state (`0x382` → `0xc82` without `resumeack`) on resume. Verified `CPBR=0`, running `DMSTATUS=0x30c82`, running DMI reads, halted signature/counter/SRAM save-test-restore (1-byte and 4-byte widths), two reconnects per clock step with concurrent 8,192 B CDC loopback at 115200 8N1 (zero loss or reordering), and Vendor OUT 64/128/129/2048 B + IN 64 B ZLP framing.
-- **WCH SDI status**: `CH32L103DS0` §1.4.26 specifies two-wire debug only (see [WCH-Link manual](https://img.wch.cn/uploads/file/20250122/1737510981191225.pdf#page=3)). With `PC2` floating, `PC0` single-wire probes at 100/500 kHz and 1/2 MHz received no valid response on L103. Only RVSWD is advertised by default; SDI read/write, mode switching, and concurrency remain to be validated on an SDI-capable target with `-DCH32_TEST_SDI=ON`.
+- **CH585 bench setup.** Enable `-DCH32_TEST_SDI=ON` in the application build. Connect PC0 to PB14, PC2 to PB15 and share ground. PC2 stays in floating input mode during SDI. The CH585 ran at 62.4 MHz from HSI and PLL. The 8 MHz SDI setting specifies the pulse timing reference.
+- **CH585 results.** SDI at the 8 MHz reference and RVSWD at 500 kHz after the mode switch both passed a byte-for-byte comparison of the 2664-byte demo, randomized writes and reads of 12 KiB of SRAM, and a verified restore. The counter advanced after resume. RVSWD passed again after an SDK software reset. Cold boot after recovery, reverse switching and concurrent serial traffic remain unverified.
+- **CH585 RVSWD speed sweep** (2027-01-01, 62.4 MHz HSI PLL, HS bulk MPS `512 B`). All 9 published settings passed 64 running-state `CPBR + DMSTATUS` read pairs, halted `2664 B` Flash image verification, 8 rounds of randomized `256 B` / `12000 B` scratch SRAM write/read/restore (median kB/s), and 8 rounds of `2664 B` Flash reads (median kB/s):
+
+| RVSWD setting | 256 B SRAM R / W (kB/s) | 12000 B SRAM R / W (kB/s) | 2664 B Flash R (kB/s) |
+|---:|---:|---:|---:|
+| 100 kHz | 2.97 / 2.97 | 3.41 / 3.41 | 3.37 |
+| 500 kHz | 14.04 / 14.06 | 16.45 / 16.47 | 16.23 |
+| 1 MHz | 26.22 / 26.44 | 31.53 / 31.63 | 31.08 |
+| 2 MHz | 43.78 / 44.09 | 52.39 / 52.92 | 51.55 |
+| 3 MHz | 53.40 / 54.75 | 64.31 / 64.93 | 63.01 |
+| 4 MHz | 61.98 / 63.15 | 73.42 / 74.75 | 72.22 |
+| 6 MHz | 71.60 / 73.08 | 85.43 / 86.37 | 82.84 |
+| 8 MHz | 77.80 / 79.53 | 92.85 / 94.61 | 90.74 |
+| 10 MHz | 80.43 / 82.14 | 97.26 / 99.02 | 94.58 |
+
+  The `l103` chip-ID gate in `ch32v317/wch.c` (`probex_wch_rvswd_can_batch()`) was removed to match other ports (`!narrow && tick <= 72`). After rebuilding and reflashing, CH585 still passed `1 MHz`–`10 MHz` with essentially unchanged throughput (`10 MHz` `12000 B`: `97.10 / 99.41 kB/s`, `256 B`: `81.59 / 82.83 kB/s`, Flash R: `95.97 kB/s`), because CH585 returns `DMI[0x7F] = 0x00000000`, so `wch_sram_kib(0)` returns `0` and `rd_try_wch_pair_memory()` exits before entering the `DATA0/DATA1` pair stream. Follow-up `bench.py` runs passed at both `500 kHz` and `10 MHz`.
+- **L103 results.** `CH32L103DS0` §1.4.26 specifies two-wire debugging (see the [WCH-Link manual](https://img.wch.cn/uploads/file/20250122/1737510981191225.pdf#page=3)). L103 gave no valid SDI response at 100/500 kHz or 1/2 MHz. The default build advertises only RVSWD.
 - **Interrupted OTA recovery**: Resetting V317 via LinkE after the 69th 60 B data packet left both BL segments identical to first install; IAP rejected a standalone END frame, re-flashed cleanly from scratch, and passed four follow-up concurrent test rounds (`419`, `398`, `1,079`, `1,087` ID/DMSTATUS pairs). Tested via reset only (cold power-cycle with isolated rails not tested).

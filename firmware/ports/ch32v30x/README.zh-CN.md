@@ -98,5 +98,22 @@ python3 tests/ch32v317_recovery.py --path 8.3.1 --image build/ch32v317/probex.bi
 - 0.7.1 → IAP → 测试版 0.7.2 → 重新首装及恢复 0.7.1。延迟 500 ms 读应答、只进不写、非法目的地、短帧、乱序、重复、错数据、提前结束、写满及超限均实测。流占用由主机 C 测试覆盖。0/4/8 KiB 扩展的分区和中断写入用模拟 Flash 回放，未做物理断电。原生 macOS 运行 portability 时需适配 Bash、Mach-O 和 timeout，本机适配后通过，跳过 ARM ELF。
 - RVSWD 按[线序参考](https://github.com/ch32-riscv-ug/wch-protocols/blob/main/protocols/link-to-target.ja.md#rvswd-signals)调试。CH32_WIRE_TIMING 开启后以 SysTick 记录 53 个周期的 GPIO 操作，100/500 kHz 实测约 100004/499550 Hz，低高相位中位值分别为 479/481、86/118 个时钟。未用示波器测引脚。并发时偶有 BUSY 或帧错误，仅对 ID 和 DMSTATUS 最多额外读两次，写操作和可能触发 autoexec 的读操作均不重试。
 - L103 ID 0x10310710，CPBR 0，运行 DMSTATUS 0x30c82。共享内核已为 CH32L103 登记 20 KiB SRAM 批量读写上限，并在其恢复时不置位 `resumeack`（`0x382` → `0xc82`）时兼容以运行态判定恢复。运行时只读 DMI，停核后读签名、计数器并保存、测试、恢复 SRAM。两档各重连两次，每轮 CDC 115200 8N1 并发回环 8192 B，无丢失或错序。覆盖 Vendor OUT 64/128/129/2048 B 与 IN 64 B 的 ZLP。
-- CH32L103DS0 §1.4.26 标明双线调试，参见 [WCH-Link 使用说明](https://img.wch.cn/uploads/file/20250122/1737510981191225.pdf#page=3)。PC2 设浮空输入，以 PC0 尝试单线 100/500 kHz、1/2 MHz 均未获有效响应。默认只公布 RVSWD。CH32_TEST_SDI 仅用于台架，单线读写、模式切换及并发测试待换支持单线的目标验证。
+- **CH585 台架验证**。应用配置加 `-DCH32_TEST_SDI=ON` 后可选 100/500 kHz、1/2/8 MHz 参考档，默认关闭。CH585 使用 HSI + PLL 62.4 MHz，PC0 接 PB14，PC2 接 PB15，双方共地。SDI 期间 PC2 为浮空输入。8 MHz 是脉宽参考频率。
+- **实测范围**。SDI 8 MHz 参考档和切换后的 RVSWD 500 kHz 均逐字节比对了 2664 B Demo 镜像，完成 12 KiB SRAM 随机写读、恢复和复核，并确认恢复运行后计数递增。SDK 软件复位后 RVSWD 复测通过。未验证修复后的冷启动、反向切换或串口并发。
+- **CH585 RVSWD 全档位测速**（2027-01-01，62.4 MHz HSI PLL，HS Bulk MPS `512 B`；每档含运行态 64 对 `CPBR + DMSTATUS` 读取、停核校验 `2664 B` Flash 镜像、SRAM `scratch` 随机读写恢复 `256 B`/`12000 B` 各 8 轮中位数及 Flash 读 8 轮中位数，全部通过）：
+
+| RVSWD 档位 | 256 B SRAM 读 / 写 (kB/s) | 12000 B SRAM 读 / 写 (kB/s) | 2664 B Flash 读 (kB/s) |
+|---:|---:|---:|---:|
+| 100 kHz | 2.97 / 2.97 | 3.41 / 3.41 | 3.37 |
+| 500 kHz | 14.04 / 14.06 | 16.45 / 16.47 | 16.23 |
+| 1 MHz | 26.22 / 26.44 | 31.53 / 31.63 | 31.08 |
+| 2 MHz | 43.78 / 44.09 | 52.39 / 52.92 | 51.55 |
+| 3 MHz | 53.40 / 54.75 | 64.31 / 64.93 | 63.01 |
+| 4 MHz | 61.98 / 63.15 | 73.42 / 74.75 | 72.22 |
+| 6 MHz | 71.60 / 73.08 | 85.43 / 86.37 | 82.84 |
+| 8 MHz | 77.80 / 79.53 | 92.85 / 94.61 | 90.74 |
+| 10 MHz | 80.43 / 82.14 | 97.26 / 99.02 | 94.58 |
+
+  注：已移除 `ch32v317/wch.c` 中 `probex_wch_rvswd_can_batch()` 的 `l103` 特判（改为 `!narrow && tick <= 72`）。重刷复测 CH585 `1 MHz`–`10 MHz` 均通过，`10 MHz` `12000 B` 吞吐几乎不变（`97.10 / 99.41 kB/s`，`256 B`：`81.59 / 82.83 kB/s`，Flash 读：`95.97 kB/s`），因为 CH585 的 `DMI[0x7F]` 读回 `0x00000000`，`wch_sram_kib(0)` 返回 `0`，`rd_try_wch_pair_memory()` 在进入 `DATA0/DATA1` 双字流之前就已提前退出。`bench.py` 复测 `500 kHz` 和 `10 MHz` 均通过。
+- **L103**。CH32L103DS0 §1.4.26 标明双线调试，参见 [WCH-Link 使用说明](https://img.wch.cn/uploads/file/20250122/1737510981191225.pdf#page=3)。单线 100/500 kHz 和 1/2 MHz 均未获有效响应。默认固件仅公布 RVSWD。
 - 最终实板在第 69 个 60 B 数据包后经 LinkE 复位。两段 BL 整页与首装回读一致，IAP 拒绝单发结束帧。从零重刷成功，复测四轮分别完成 419、398、1079、1087 对 ID/DMSTATUS 并发读取。测试仅使用复位，未隔离三路供电验证冷启动。
