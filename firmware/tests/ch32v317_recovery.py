@@ -33,7 +33,7 @@ def test(path, image):
     send(app, HEADER.pack(0, 0, 2, 1, 10, 0) + b"\3")
     time.sleep(0.5)
     assert wait(path, APP).address == app.address
-    assert bytes(app.read(0x81, 64, timeout=2000)) == HEADER.pack(0, 1, 2, 0, 10, 0)
+    assert bytes(app.read(0x81, 512, timeout=2000)) == HEADER.pack(0, 1, 2, 0, 10, 0)
     usb.util.dispose_resources(app)
 
     def enter():

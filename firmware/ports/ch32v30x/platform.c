@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 #include "ch32v30x.h"
 #include "platform.h"
-#include "usbd_core.h"
 
 void log_text(const char *s)
 {
@@ -52,10 +51,4 @@ void usb_dc_low_level_init(void)
     RCC_USBHSPHYPLLALIVEcmd(ENABLE);
     RCC_AHBPeriphClockCmd(RCC_AHBPeriph_USBHS, ENABLE);
     NVIC_EnableIRQ(USBHS_IRQn);
-}
-
-// The pinned USBHS DCD reports high speed even when configured for FS.
-uint8_t __wrap_usbd_get_port_speed(uint8_t bus)
-{
-    return USB_SPEED_FULL;
 }

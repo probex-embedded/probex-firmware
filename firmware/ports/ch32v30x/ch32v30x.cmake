@@ -112,16 +112,17 @@ foreach(target ${bl} probex)
     target_include_directories(${target} PRIVATE ${port} ${gen} ${PROBEX_CORE_INCLUDE_DIRS}
         ${usb}/common ${usb}/core ${usb}/class/cdc ${usb}/port/ch32
         ${sdk}/Core ${sdk}/Debug ${sdk}/Peripheral/inc ${example})
-    target_compile_definitions(${target} PRIVATE CH32V30x_D8C USB_NUM_BIDIR_ENDPOINTS=6
-        PROBEX_USB_PORT_CONFIG_HEADER="probex_usb_port_config.h")
+    target_compile_definitions(${target} PRIVATE CH32V30x_D8C USB_NUM_BIDIR_ENDPOINTS=6)
 endforeach()
 foreach(target iap probex)
     add_custom_command(TARGET ${target} POST_BUILD BYPRODUCTS ${target}.hex
         COMMAND ${CMAKE_SIZE} $<TARGET_FILE:${target}>
         COMMAND ${CMAKE_OBJCOPY} -O ihex $<TARGET_FILE:${target}> ${target}.hex)
 endforeach()
-target_compile_definitions(probex PRIVATE PROBEX_ENABLE_ARM=0 PROBEX_ENABLE_CJTAG=0
-    CONFIG_USB_HS PROBEX_USB_HS_ONLY=1 CDC_OUT_BUFFER_SIZE=512U PROBEX_USB_OUT_PACKET_BYTES=512U
+target_compile_definitions(${bl} PRIVATE PROBEX_USB_PORT_CONFIG_HEADER="iap/usb_port_config.h")
+target_compile_definitions(probex PRIVATE PROBEX_USB_PORT_CONFIG_HEADER="probex_usb_port_config.h"
+    PROBEX_ENABLE_ARM=0 PROBEX_ENABLE_CJTAG=0
+    CDC_OUT_BUFFER_SIZE=512U PROBEX_USB_OUT_PACKET_BYTES=512U
     PROBEX_WCH_LOW_SPEED_GPIO=1 PROBEX_WCH_DIRECT_SHORT=1 PROBEX_WCH_RVSWD_BURST=1
     PROBEX_WCH_RETRY_STATUS_READS=1 PROBEX_ENABLE_RISCV=1 PROBEX_ENABLE_WCH=1 PROBEX_WCH_SDI_NATIVE_CLOCK=1
     PROBEX_USE_SCAN_OVERLAY=0 PROBER_MAX_WIRE_PAYLOAD=2040U

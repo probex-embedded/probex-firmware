@@ -63,6 +63,12 @@ static struct usbd_endpoint in = {.ep_addr = 0x82, .ep_cb = sent}, out = {.ep_ad
 extern void app_entry(void);
 // LinkE can set this word at a breakpoint on __wrap_SystemInit after BSS clear.
 volatile uint32_t force_iap;
+// The pinned USBHS DCD reports high speed even when configured for FS.
+uint8_t __wrap_usbd_get_port_speed(uint8_t bus)
+{
+    return USB_SPEED_FULL;
+}
+
 // The SDK mret enters user mode. Run the handoff while startup still
 // has machine privilege to execute the application's CSR setup.
 extern void __real_SystemInit(void);
