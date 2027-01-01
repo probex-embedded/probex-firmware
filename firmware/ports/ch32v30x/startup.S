@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
-/* Independent startup and D8C vector table for the CH32V317 ProbeX application. */
+/* Independent startup and D8C vector table for CH32V30x ProbeX applications. */
 
     .section .init,"ax",@progbits
     .global _start

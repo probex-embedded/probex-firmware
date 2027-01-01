@@ -445,8 +445,8 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  ch32v317:
-    name: Build CH32V317 Firmware and IAP
+  ch32v30x:
+    name: Build CH32V30x Firmware (CH32V317 + WCH-LinkE)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -491,7 +491,7 @@ jobs:
           "$gcc" --version
           echo "${gcc%/*}" >> "$GITHUB_PATH"
 
-      - name: Build and verify CH32V317 images and IAP replay tests
+      - name: Build and verify CH32V30x images and IAP replay tests
         run: |
           args=()
           expected_version=$(<firmware/VERSION)
@@ -575,12 +575,12 @@ jobs:
                   ],
               ),
           ):
-              with zipfile.ZipFile(pathlib.Path("dist") / zip_name, "w", zipfile.ZIP_DEFLATED) as zf:
+              with zipfile.ZipFile(out_dir / zip_name, "w", zipfile.ZIP_DEFLATED) as zf:
                   for name in members:
                       zf.write(out_dir / name, name)
           '
           (cd dist && sha256sum ProbeX-CH32V317.zip | tee ProbeX-CH32V317.zip.sha256 >> "$GITHUB_STEP_SUMMARY")
-          (cd dist && sha256sum ProbeX-WCH-LinkE.zip | tee ProbeX-WCH-LinkE.zip.sha256 >> "$GITHUB_STEP_SUMMARY")
+          (cd dist-wchlinke && sha256sum ProbeX-WCH-LinkE.zip | tee ProbeX-WCH-LinkE.zip.sha256 >> "$GITHUB_STEP_SUMMARY")
 
       - name: Upload CH32V317 images and SHA-256
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -590,9 +590,17 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Upload WCH-LinkE images and SHA-256
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ProbeX-WCH-LinkE
+          path: dist-wchlinke/
+          if-no-files-found: error
+          retention-days: 30
+
   release:
     name: Publish GitHub Release
-    needs: [build, pico2, pico1, ag32, pa6, ch32v317]
+    needs: [build, pico2, pico1, ag32, pa6, ch32v30x]
     if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created == true
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -622,12 +630,16 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --name ProbeX-CH32V317 --dir ch32v317
           (cd ch32v317 && sha256sum -c SHA256SUMS)
           cp ch32v317/ProbeX-CH32V317.{zip,zip.sha256} bundle/
+          gh run download "$GITHUB_RUN_ID" --name ProbeX-WCH-LinkE --dir wchlinke
+          (cd wchlinke && sha256sum -c SHA256SUMS)
+          cp wchlinke/ProbeX-WCH-LinkE.{zip,zip.sha256} bundle/
           cd bundle
           for file in ProbeX-MCU-Link-PA6.{uf2,zip}; do
             sha256sum "$file" | diff - "$file.sha256"
           done
           sha256sum ProbeX-AG32.zip | diff - ProbeX-AG32.zip.sha256
           sha256sum ProbeX-CH32V317.zip | diff - ProbeX-CH32V317.zip.sha256
+          sha256sum ProbeX-WCH-LinkE.zip | diff - ProbeX-WCH-LinkE.zip.sha256
           sha256sum ProbeX-Pico2-RP2350.uf2 | diff - ProbeX-Pico2-RP2350.uf2.sha256
           sha256sum ProbeX-Pico1-RP2040.uf2 | diff - ProbeX-Pico1-RP2040.uf2.sha256
           sha256sum "$BUNDLE.zip" | diff - "$BUNDLE.zip.sha256"
@@ -636,6 +648,7 @@ jobs:
             ProbeX-MCU-Link-PA6.{uf2,uf2.sha256,zip,zip.sha256} \
             ProbeX-AG32.{zip,zip.sha256} \
             ProbeX-CH32V317.{zip,zip.sha256} \
+            ProbeX-WCH-LinkE.{zip,zip.sha256} \
             "$BUNDLE.zip" "$BUNDLE.zip.sha256" \
             ProbeX-Pico2-RP2350.uf2 ProbeX-Pico2-RP2350.uf2.sha256 \
             ProbeX-Pico1-RP2040.uf2 ProbeX-Pico1-RP2040.uf2.sha256

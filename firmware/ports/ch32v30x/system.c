@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
-/* Independent 144 MHz system clock setup for the CH32V317 ProbeX application. */
+/* Independent 144 MHz system clock setup for CH32V30x ProbeX applications. */
 #include "clock_source.h"
 
 uint32_t SystemCoreClock = 144000000U;

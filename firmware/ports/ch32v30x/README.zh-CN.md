@@ -1,8 +1,10 @@
-# CH32V317 探针与 IAP 实测记录
+# CH32V30x 探针移植与实测记录（CH32V317 / WCH-LinkE）
 
 [English](README.md)
 
-本次 8 KiB LZ4 HC SRAM 引导版实板验证基于提交 `671669e`（早期分段 Flash 实测基于 `6549c37`），仓库版本 0.7.1、WCH GCC 15.2。提交 `18e20dd` 将 Bootloader 与应用拆分为独立 CMake 工程，外部依赖切换为 `openwch/ch32v307`（`8b3699d9`）与主线 `cherry-embedded/CherryUSB` `v1.6.1`（`c9625ffa`，最后包含 `port/ch32/ch32hs/usb_dc_usbhs.c` 的主线版本），并在 `sdk.cmake` 中对生成的 `usb_dc_usbhs.c` 副本打补丁，将 `INT_FG` 清除延迟到各中断分支末尾。以下命令在 `firmware` 目录运行。需要 CMake、Ninja、Python 3、pyelftools、pyusb、libusb 和 pyserial。8 KiB 版还需要主机端 `liblz4` 动态库（macOS 可用 `brew install lz4`，非标准路径可设置 `-DCH32_HOST_LZ4=/path/to/liblz4.dylib`）。
+本端口（`PROBEX_PORT=ch32v30x`）支持 **CH32V317**（默认板型 `ch32v317`，`profile` ID `19`，配自研 8 KiB LZ4 HC SRAM IAP 引导程序）和 **WCH-LinkE**（板型 `wchlinke`，CH32V305FBP6，`profile` ID `20`，保留原厂 8 KiB IAP 引导程序，详见文末 [WCH-LinkE 章节](#wch-linke-ch32v305)）。
+
+本次 CH32V317 8 KiB LZ4 HC SRAM 引导版实板验证基于提交 `671669e`（早期分段 Flash 实测基于 `6549c37`），仓库版本 0.7.1、WCH GCC 15.2。提交 `18e20dd` 将 Bootloader 与应用拆分为独立 CMake 工程，外部依赖切换为 `openwch/ch32v307`（`8b3699d9`）与主线 `cherry-embedded/CherryUSB` `v1.6.1`（`c9625ffa`，最后包含 `port/ch32/ch32hs/usb_dc_usbhs.c` 的主线版本），并在 `sdk.cmake` 中对生成的 `usb_dc_usbhs.c` 副本打补丁，将 `INT_FG` 清除延迟到各中断分支末尾。以下命令在 `firmware` 目录运行。需要 CMake、Ninja、Python 3、pyelftools、pyusb、libusb 和 pyserial。8 KiB 版还需要主机端 `liblz4` 动态库（macOS 可用 `brew install lz4`，非标准路径可设置 `-DCH32_HOST_LZ4=/path/to/liblz4.dylib`）。
 
 ```sh
 export PATH="$HOME/DevTools/riscv32-wch-elf-gcc-15/bin:$PATH"
@@ -22,7 +24,7 @@ cmake --build build/ch32v317 --target probex
 sh tests/ch32_iap/run.sh
 ```
 
-CI（`.github/workflows/firmware.yml` 的 `ch32v317` 任务）使用固定依赖构建上述两个工程，运行 `tests/ch32_iap/run.sh` 并校验 `probex.json`，打包输出 `ProbeX-CH32V317.zip`（含 `probex.{bin,json,hex}`、`iap.{elf,hex}`、`install_iap.elf`、中英文 README、许可证与 `SHA256SUMS`）。
+CI（`.github/workflows/firmware.yml` 的 `ch32v30x` 任务）使用固定依赖构建 `ch32v317-iap`、`ch32v317` 和 `wchlinke`，运行 `tests/ch32_iap/run.sh` 并校验两份 `probex.json`，分别打包输出 `ProbeX-CH32V317.zip`（含 `probex.{bin,json,hex}`、`iap.{elf,hex}`、`install_iap.elf`、中英文 README、许可证与 `SHA256SUMS`）与 `ProbeX-WCH-LinkE.zip`（含 `probex.{bin,json,hex}`、中英文 README、许可证与 `SHA256SUMS`）。
 
 ## 应用实测（CH32V317 + CH32L103）
 
@@ -114,7 +116,7 @@ python3 tests/ch32v317_recovery.py --path 8.3.1 --image build/ch32v317/probex.bi
 | 8 MHz | 77.80 / 79.53 | 92.85 / 94.61 | 90.74 |
 | 10 MHz | 80.43 / 82.14 | 97.26 / 99.02 | 94.58 |
 
-  注：已移除 `ch32v317/wch.c` 中 `probex_wch_rvswd_can_batch()` 的 `l103` 特判（改为 `!narrow && tick <= 72`）。重刷复测 CH585 `1 MHz`–`10 MHz` 均通过，`10 MHz` `12000 B` 吞吐几乎不变（`97.10 / 99.41 kB/s`，`256 B`：`81.59 / 82.83 kB/s`，Flash 读：`95.97 kB/s`），因为 CH585 的 `DMI[0x7F]` 读回 `0x00000000`，`wch_sram_kib(0)` 返回 `0`，`rd_try_wch_pair_memory()` 在进入 `DATA0/DATA1` 双字流之前就已提前退出。`bench.py` 复测 `500 kHz` 和 `10 MHz` 均通过。
+  注：已移除 `ports/ch32v30x/wch.c` 中 `probex_wch_rvswd_can_batch()` 的 `l103` 特判（改为 `!narrow && tick <= 72`）。重刷复测 CH585 `1 MHz`–`10 MHz` 均通过，`10 MHz` `12000 B` 吞吐几乎不变（`97.10 / 99.41 kB/s`，`256 B`：`81.59 / 82.83 kB/s`，Flash 读：`95.97 kB/s`），因为 CH585 的 `DMI[0x7F]` 读回 `0x00000000`，`wch_sram_kib(0)` 返回 `0`，`rd_try_wch_pair_memory()` 在进入 `DATA0/DATA1` 双字流之前就已提前退出。`bench.py` 复测 `500 kHz` 和 `10 MHz` 均通过。
 - **L103**。CH32L103DS0 §1.4.26 标明双线调试，参见 [WCH-Link 使用说明](https://img.wch.cn/uploads/file/20250122/1737510981191225.pdf#page=3)。单线 100/500 kHz 和 1/2 MHz 均未获有效响应。默认固件仅公布 RVSWD。
 - 最终实板在第 69 个 60 B 数据包后经 LinkE 复位。两段 BL 整页与首装回读一致，IAP 拒绝单发结束帧。从零重刷成功，复测四轮分别完成 419、398、1079、1087 对 ID/DMSTATUS 并发读取。测试仅使用复位，未隔离三路供电验证冷启动。
 

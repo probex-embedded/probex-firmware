@@ -1,8 +1,8 @@
-# CH32V317 ProbeX Port and IAP Guide
+# CH32V30x ProbeX Port Guide (CH32V317 & WCH-LinkE)
 
 [简体中文](README.zh-CN.md)
 
-This port brings the ProbeX V2.0 firmware core (`PROBEX_PORT=ch32v30x`, board `ch32v317`, `profile` ID `19`) and a self-hosted WCH-Link-compatible USB IAP bootloader to WCH **CH32V317**. It exposes WCH two-wire **RVSWD** (100 / 500 kHz and 1 / 2 / 3 / 4 / 6 / 8 / 10 MHz) and a **USART2 CDC ACM** DMA bridge over USB 2.0 (512 B HS or 64 B FS bulk packets, `2,040 B` max ProbeX wire payload). Arm, 4-wire JTAG, cJTAG, `nRESET`, VTref sensing, and status LEDs are disabled.
+This port (`PROBEX_PORT=ch32v30x`) brings the ProbeX V2.0 firmware core to two WCH CH32V30x boards: **CH32V317** (default `PROBEX_BOARD=ch32v317`, `profile` ID `19`, with a self-hosted 8 KiB LZ4 HC SRAM USB IAP bootloader) and **WCH-LinkE** (`PROBEX_BOARD=wchlinke`, CH32V305FBP6, `profile` ID `20`, preserving the factory 8 KiB IAP bootloader — see [WCH-LinkE (CH32V305)](#wch-linke-ch32v305)). Both boards expose WCH two-wire **RVSWD** (100 / 500 kHz and 1 / 2 / 3 / 4 / 6 / 8 / 10 MHz) and a DMA-backed **CDC ACM** UART bridge over USB 2.0 (`2,040 B` max ProbeX wire payload; CH32V317 negotiates 512 B HS when HSE is present or 64 B FS without HSE, while WCH-LinkE runs 64 B FS on HSI). Arm, 4-wire JTAG, cJTAG, `nRESET`, VTref sensing, and status LEDs are disabled.
 
 The 8 KiB LZ4 HC SRAM bootloader was verified on commit `671669e` (earlier split-Flash bench measurements on `6549c37`) with repository version `0.7.1` and WCH GCC 15.2. Commit `18e20dd` splits the bootloader and application into standalone CMake projects, switches external dependencies to `openwch/ch32v307` (`8b3699d9`) and mainline `cherry-embedded/CherryUSB` `v1.6.1` (`c9625ffa`, last mainline release carrying `port/ch32/ch32hs/usb_dc_usbhs.c`), and patches a generated copy of `usb_dc_usbhs.c` in `sdk.cmake` to defer clearing `INT_FG` until the end of each IRQ branch.
 
@@ -33,7 +33,7 @@ Optional bench-only CMake flags:
 - `-DCH32_TEST_SDI=ON`: expose WCH SDI reference rates (100/500 kHz, 1/2/8 MHz) for bench testing only (off by default).
 - `-DCH32_WIRE_TIMING=ON`: capture timed GPIO edges and fast payload cycle counts in SRAM.
 
-CI (`.github/workflows/firmware.yml`, job `ch32v317`) builds both projects with the pinned dependencies, runs `tests/ch32_iap/run.sh`, verifies `probex.json`, and packages `ProbeX-CH32V317.zip` (`probex.{bin,json,hex}`, `iap.{elf,hex}`, `install_iap.elf`, READMEs, licenses, and `SHA256SUMS`).
+CI (`.github/workflows/firmware.yml`, job `ch32v30x`) builds `ch32v317-iap`, `ch32v317`, and `wchlinke` with the pinned dependencies, runs `tests/ch32_iap/run.sh`, verifies both `probex.json` manifests, and packages `ProbeX-CH32V317.zip` (`probex.{bin,json,hex}`, `iap.{elf,hex}`, `install_iap.elf`, READMEs, licenses, and `SHA256SUMS`) and `ProbeX-WCH-LinkE.zip` (`probex.{bin,json,hex}`, READMEs, licenses, and `SHA256SUMS`).
 
 ## Wiring and USB Identities
 
@@ -143,7 +143,7 @@ USART2 uses DMA1 channels 6/7 with 8 KiB per direction. At 460800 baud and above
 | 8 MHz | 77.80 / 79.53 | 92.85 / 94.61 | 90.74 |
 | 10 MHz | 80.43 / 82.14 | 97.26 / 99.02 | 94.58 |
 
-  The `l103` chip-ID gate in `ch32v317/wch.c` (`probex_wch_rvswd_can_batch()`) was removed to match other ports (`!narrow && tick <= 72`). After rebuilding and reflashing, CH585 still passed `1 MHz`–`10 MHz` with essentially unchanged throughput (`10 MHz` `12000 B`: `97.10 / 99.41 kB/s`, `256 B`: `81.59 / 82.83 kB/s`, Flash R: `95.97 kB/s`), because CH585 returns `DMI[0x7F] = 0x00000000`, so `wch_sram_kib(0)` returns `0` and `rd_try_wch_pair_memory()` exits before entering the `DATA0/DATA1` pair stream. Follow-up `bench.py` runs passed at both `500 kHz` and `10 MHz`.
+  The `l103` chip-ID gate in `ports/ch32v30x/wch.c` (`probex_wch_rvswd_can_batch()`) was removed to match other ports (`!narrow && tick <= 72`). After rebuilding and reflashing, CH585 still passed `1 MHz`–`10 MHz` with essentially unchanged throughput (`10 MHz` `12000 B`: `97.10 / 99.41 kB/s`, `256 B`: `81.59 / 82.83 kB/s`, Flash R: `95.97 kB/s`), because CH585 returns `DMI[0x7F] = 0x00000000`, so `wch_sram_kib(0)` returns `0` and `rd_try_wch_pair_memory()` exits before entering the `DATA0/DATA1` pair stream. Follow-up `bench.py` runs passed at both `500 kHz` and `10 MHz`.
 - **L103 results.** `CH32L103DS0` §1.4.26 specifies two-wire debugging (see the [WCH-Link manual](https://img.wch.cn/uploads/file/20250122/1737510981191225.pdf#page=3)). L103 gave no valid SDI response at 100/500 kHz or 1/2 MHz. The default build advertises only RVSWD.
 - **Interrupted OTA recovery**: Resetting V317 via LinkE after the 69th 60 B data packet left both BL segments identical to first install; IAP rejected a standalone END frame, re-flashed cleanly from scratch, and passed four follow-up concurrent test rounds (`419`, `398`, `1,079`, `1,087` ID/DMSTATUS pairs). Tested via reset only (cold power-cycle with isolated rails not tested).
 
