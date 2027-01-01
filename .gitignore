@@ -1,5 +1,15 @@
 /out/
+/build/
+/dist/
 /firmware/build/
 /firmware/dist/
+/.sdk/
+/.pico-sdk/
+/.cherryusb/
+/.picotool/
+/.ag32-sdk/
+/.mcux/
+/.cmsis/
+/.ch32v307/
 __pycache__/
 *.pyc

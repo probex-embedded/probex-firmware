@@ -25,9 +25,6 @@ cmake -S . -B build/ch32v317 -G Ninja -DPROBEX_PORT=ch32v30x \
   -DCH32V307_SDK_DIR=/path/to/openwch-ch32v307 \
   -DPROBEX_CHERRYUSB_DIR=/path/to/CherryUSB
 cmake --build build/ch32v317 --target probex
-cmake -S tests/ch32l103 -B build/ch32l103 -G Ninja -DCMAKE_TOOLCHAIN_FILE="$tc" \
-  -DL103_EXAM=/Volumes/aigo_1t/DevPkgs/wch/CH32L103EVT/EVT/EXAM
-cmake --build build/ch32l103
 sh tests/ch32_iap/run.sh
 ```
 
@@ -54,8 +51,8 @@ Bench identities:
 - **Upstream WCH-LinkE** RV 2.11: USB path `8.3.4`, `1a86:8010`, serial `86D78F060BB3`.
 - **CH32V317** (chip ID `0x3173b568`, USB path `8.3.1`):
   - Application: `34b7:8003`, product `ProbeX CH32V317`, serial `PX317-DD7BC557`, `profile` `19`, CDC `/dev/cu.usbmodemPX317_DD7BC5572`.
-  - IAP bootloader: `34b7:8317` (experimental PID — confirm assignment before production), product `ProbeX CH32V317 IAP`, serial `PX317-IAP-<limit>` (e.g. `PX317-IAP-134438912`). Always re-check the physical USB path after changing ports.
-- **Downstream target CH32L103** (bench test firmware `build/ch32l103/l103.elf`): USB used for power only. Verify it is safe to overwrite the target before flashing. In test firmware v1, `signature` is at `0xa28`, `version` at `0xa24`, `scratch` at `0x20000000–0x200000ff`, and `counter` at `0x20000100`; the smoke test resolves symbols dynamically from the ELF.
+  - IAP bootloader: `34b7:8317` (experimental PID — confirm assignment before production), product `ProbeX CH32V317 IAP`, serial `PX317-IAP-<limit>` (e.g. `PX317-IAP-134443008`). Always re-check the physical USB path after changing ports.
+- **Downstream target CH32L103**: USB used for power only. Test firmware is built externally in `/Volumes/aigo_1t/DevPkgs/wch/demo/ch32l103-probex` (ELF: `build/l103.elf` in that directory); verify it is safe to overwrite the target before flashing. The former in-tree v1 project has been removed. The smoke test resolves `signature`, `version`, `counter`, and `scratch` dynamically from the ELF passed on the command line.
 
 ## Memory Layout and First Installation
 
@@ -98,7 +95,7 @@ Expected `status.bin`: `17 03 00 00` (`0x00000317`). After reset, V317 enumerate
 
 ```sh
 python3 scripts/ch32_iap.py --path 8.3.1 --image build/ch32v317/probex.bin
-python3 tests/ch32v317_smoke.py --path 8.3.1 build/ch32l103/l103.elf
+python3 tests/ch32v317_smoke.py --path 8.3.1 /Volumes/aigo_1t/DevPkgs/wch/demo/ch32l103-probex/build/l103.elf
 # Destructive recovery test fills the application region and restores the given image at the end
 python3 tests/ch32v317_recovery.py --path 8.3.1 --image build/ch32v317/probex.bin
 ```
@@ -122,7 +119,7 @@ The application checks RCC HCLK at boot. All four bulk endpoints enumerated at 5
 
 The v2 bench changes the AHB divider with HSI × 12 and verifies RCC and EXTEN. Tests read ID and DMSTATUS while running, then halt and verify random scratch data over 20 rounds of synchronous transfers. Start low on unknown targets. At 24 MHz the 10 MHz setting failed. At 12 MHz, 6 MHz and above failed. On a 96 MHz target, 256 B reads/writes improved from 11.41 / 11.19 kB/s at 500 kHz on the previous firmware to 71.00 / 71.63 kB/s at the 10 MHz setting.
 
-USART2 uses DMA1 channels 6/7 with 8 KiB per direction. At 460800 baud and above the probe briefly gates active TX requests during debug frames while RX continues. A 2 MiB random 4 Mbaud 8N1 loopback ran at 381.45 kB/s alongside 3475 ID/status pairs at the 10 MHz setting, with no mismatches, drops, UART or DMA errors. USB OUT backpressure is expected. Flash programming via the V317 verified all ten 256 B pages of the 2480 B L103 image and boot after software reset. Pass the matching ELF from the separate ch32l103-probex v2 project to the smoke test, or use the in-tree v1 target for smaller transfers.
+USART2 uses DMA1 channels 6/7 with 8 KiB per direction. At 460800 baud and above the probe briefly gates active TX requests during debug frames while RX continues. A 2 MiB random 4 Mbaud 8N1 loopback ran at 381.45 kB/s alongside 3475 ID/status pairs at the 10 MHz setting, with no mismatches, drops, UART or DMA errors. USB OUT backpressure is expected. Flash programming via the V317 verified all ten 256 B pages of the 2480 B L103 image and boot after software reset. Pass the matching ELF from the separate ch32l103-probex v2 project to the smoke test; the former in-tree v1 target project has been removed.
 
 ### Historical measurements
 

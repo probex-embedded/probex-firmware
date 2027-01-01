@@ -19,9 +19,6 @@ cmake -S . -B build/ch32v317 -G Ninja -DPROBEX_PORT=ch32v30x \
   -DCH32V307_SDK_DIR=/path/to/openwch-ch32v307 \
   -DPROBEX_CHERRYUSB_DIR=/path/to/CherryUSB
 cmake --build build/ch32v317 --target probex
-cmake -S tests/ch32l103 -B build/ch32l103 -G Ninja -DCMAKE_TOOLCHAIN_FILE="$tc" \
-  -DL103_EXAM=/Volumes/aigo_1t/DevPkgs/wch/CH32L103EVT/EVT/EXAM
-cmake --build build/ch32l103
 sh tests/ch32_iap/run.sh
 ```
 
@@ -44,13 +41,13 @@ RVSWD 支持 100 / 500 kHz 和 1 / 2 / 3 / 4 / 6 / 8 / 10 MHz 档。短帧只在
 
 USART2 支持 1200 至 4000000 bps，DMA1 通道 6 循环接收、通道 7 分段发送，各有 8 KiB 缓冲。460800 bps 起，若有待发数据，调试帧会短暂暂停 TX 请求，RX DMA 持续运行。10 MHz 档并发发送 4 Mbaud 8N1 随机数据，2 MiB 回环为 381.45 kB/s，同时读取 3475 对 ID 和状态，无数据差异、丢字节或串口与 DMA 错误。USB OUT 背压计数允许增长。
 
-测试靶机 v2 工程为独立的 ch32l103-probex。用 V317 的 10 MHz 档将 2480 B 镜像写入 L103 的 10 个 256 B 页，逐页查空、写入比对、主机整页回读并软件复位验证。运行 smoke 时传入对应 v2 ELF，仓库中的 v1 工程仍可用于 115200 回环和小块测试。下文旧版本数据保留作历史记录。
+测试靶机 v2 工程为独立的 ch32l103-probex。用 V317 的 10 MHz 档将 2480 B 镜像写入 L103 的 10 个 256 B 页，逐页查空、写入比对、主机整页回读并软件复位验证。运行 smoke 时传入与该 v2 固件匹配的 ELF。仓库内早期的 v1 测试工程已移除，靶机固件统一在外部 `ch32l103-probex` 工程构建。下文旧版本数据保留作历史记录。
 
 ## 接线与身份
 
 - 上游 WCH-LinkE RV 2.11，8.3.4，1a86:8010，86D78F060BB3。RVSWD 接 V317 PA13/PA14，串口 RX 接 PA9。USART1 仅启用 TX（PA9）发送启动日志，115200 8N1，未初始化 PA10 RX。
-- V317 芯片 ID 0x3173b568，8.3.1，应用 34b7:8003，PX317-DD7BC557，profile 19，CDC 位于 `/dev/cu.usbmodemPX317_DD7BC5572`。IAP 34b7:8317，PX317-IAP-134438912。使用实验 USB 标识，量产前须确认分配。换 USB 插口后重新核对路径。
-- PC0/PC2 分别接 L103 PA13/PA14。V317 USART2 PA2/PA3 分别接 L103 PA10/PA9。三板共地，独立供电，未接目标复位。L103 USB 只供电。L103 单独烧录 build/ch32l103/l103.elf，先确认允许覆盖目标。现场已解除读保护并擦除原程序。测试固件 v1 的 signature 在 0xa28，version 在 0xa24，scratch 在 0x20000000 至 0x200000ff，counter 在 0x20000100。测试按 ELF 重新定位。
+- V317 芯片 ID 0x3173b568，8.3.1，应用 34b7:8003，PX317-DD7BC557，profile 19，CDC 位于 `/dev/cu.usbmodemPX317_DD7BC5572`。IAP 34b7:8317，PX317-IAP-134443008。使用实验 USB 标识，量产前须确认分配。换 USB 插口后重新核对路径。
+- PC0/PC2 分别接 L103 PA13/PA14。V317 USART2 PA2/PA3 分别接 L103 PA10/PA9。三板共地，独立供电，未接目标复位。L103 USB 只供电。L103 固件由外部工程 `/Volumes/aigo_1t/DevPkgs/wch/demo/ch32l103-probex` 构建烧录（ELF 为其中的 `build/l103.elf`），先确认允许覆盖目标。现场已解除读保护并擦除原程序；测试符号（签名、版本、计数器与 scratch）由 smoke 按所传 ELF 动态定位。
 
 ## 布局与首装
 
@@ -89,7 +86,7 @@ cd -
 
 ```sh
 python3 scripts/ch32_iap.py --path 8.3.1 --image build/ch32v317/probex.bin
-python3 tests/ch32v317_smoke.py --path 8.3.1 build/ch32l103/l103.elf
+python3 tests/ch32v317_smoke.py --path 8.3.1 /Volumes/aigo_1t/DevPkgs/wch/demo/ch32l103-probex/build/l103.elf
 # 破坏性恢复测试会写满应用区，最后从指定镜像恢复
 python3 tests/ch32v317_recovery.py --path 8.3.1 --image build/ch32v317/probex.bin
 ```
